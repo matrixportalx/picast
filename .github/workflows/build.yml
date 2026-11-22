@@ -1,6 +1,6 @@
 name: Build APK
 
-on:
+"on":
   push:
     branches: [main]
   workflow_dispatch:
@@ -30,19 +30,23 @@ jobs:
           restore-keys: gradle-${{ runner.os }}-
 
       - name: Imza anahtari geri yukle
-        if: ${{ secrets.PI_CAST_KEYSTORE != '' }}
         env:
           KEYSTORE_B64: ${{ secrets.PI_CAST_KEYSTORE }}
           STORE_PASSWORD: ${{ secrets.PI_CAST_STORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.PI_CAST_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.PI_CAST_KEY_PASSWORD }}
         run: |
-          echo "$KEYSTORE_B64" | base64 -d > release.jks
-          chmod 600 release.jks
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > release.jks
+            chmod 600 release.jks
+            echo "Imza anahtari geri yuklendi"
+          else
+            echo "Imza anahtari yok - imzasiz APK uretilecek"
+          fi
 
       - name: APK derle
         env:
-          PI_CAST_KEYSTORE: ${{ secrets.PI_CAST_KEYSTORE != '' && 'release.jks' || '' }}
+          PI_CAST_KEYSTORE: release.jks
           PI_CAST_STORE_PASSWORD: ${{ secrets.PI_CAST_STORE_PASSWORD }}
           PI_CAST_KEY_ALIAS: ${{ secrets.PI_CAST_KEY_ALIAS }}
           PI_CAST_KEY_PASSWORD: ${{ secrets.PI_CAST_KEY_PASSWORD }}

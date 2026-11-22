@@ -18,8 +18,9 @@ android {
     signingConfigs {
         create("release") {
             val ks = System.getenv("PI_CAST_KEYSTORE")
-            if (ks != null) {
-                storeFile = file(ks)
+            val ksFile = if (ks.isNullOrBlank()) null else file(ks)
+            if (ksFile != null && ksFile.exists()) {
+                storeFile = ksFile
                 storePassword = System.getenv("PI_CAST_STORE_PASSWORD")
                 keyAlias = System.getenv("PI_CAST_KEY_ALIAS")
                 keyPassword = System.getenv("PI_CAST_KEY_PASSWORD")
@@ -30,7 +31,8 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
-            if (System.getenv("PI_CAST_KEYSTORE") != null) {
+            val ks = System.getenv("PI_CAST_KEYSTORE")
+            if (!ks.isNullOrBlank() && file(ks).exists()) {
                 signingConfig = signingConfigs.getByName("release")
             }
         }
