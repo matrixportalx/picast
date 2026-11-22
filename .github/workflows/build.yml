@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Kurulum (JDK 17 + Android SDK)
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
