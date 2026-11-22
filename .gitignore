@@ -1,0 +1,23 @@
+# Gradle / Android
+.gradle/
+build/
+local.properties
+*.iml
+.idea/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Imza anahtarlari - ASLA commit edilmez
+*.jks
+*.keystore
+release.jks
+keystore.properties
+
+# Gizli bilgiler
+.env
+secrets.properties
+
+# GitHub Actions
+*.apk
+!artifacts/**/*.apk
