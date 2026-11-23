@@ -58,11 +58,18 @@ object Shared {
 fun App() {
     val vm: MainViewModel = viewModel()
     var screen by remember { mutableStateOf("home") }
-    var toast by remember { mutableStateOf<String?>(null) }
+    var webStart by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Shared.pendingUrl) {
-        Shared.pendingUrl?.let {
-            vm.playUrl(it, null, emptyMap())
+        Shared.pendingUrl?.let { shared ->
+            // Paylasilan metnin icindeki ilk adres
+            val url = Regex("https?://\\S+").find(shared)?.value ?: shared.trim()
+            if (VideoSniffer.kindFromUrl(url) != null) {
+                vm.playUrl(url, null, emptyMap())          // dogrudan video adresi
+            } else {
+                webStart = url                             // film sayfasi: tarayicida ac
+                screen = "web"
+            }
             Shared.pendingUrl = null
         }
     }
@@ -90,11 +97,13 @@ fun App() {
         Column(Modifier.padding(pad).fillMaxSize().padding(12.dp)) {
             when (screen) {
                 "web" -> WebScreen(
-                    onSend = { m ->
-                        vm.playUrl(m.url, m.title, mapOf("referer" to (m.referer ?: "")), m.kind)
+                    initialUrl = webStart,
+                    onSend = { url, title, headers, kind ->
+                        vm.playUrl(url, title, headers, kind)
+                        webStart = null
                         screen = "home"
                     },
-                    onBack = { screen = "home" },
+                    onBack = { webStart = null; screen = "home" },
                 )
 
                 "settings" -> SettingsScreen(vm, onDone = { screen = "home" })
@@ -102,7 +111,7 @@ fun App() {
                 else -> {
                     NowPlaying(vm)
                     Spacer(Modifier.height(12.dp))
-                    UrlBox(vm)
+                    UrlBox(vm) { page -> webStart = page; screen = "web" }
                     Spacer(Modifier.height(12.dp))
                     SearchBox(vm)
                     Spacer(Modifier.height(12.dp))
@@ -146,7 +155,7 @@ private fun fmt(s: Double): String {
 }
 
 @Composable
-private fun UrlBox(vm: MainViewModel) {
+private fun UrlBox(vm: MainViewModel, onOpenPage: (String) -> Unit) {
     var url by remember { mutableStateOf(Settings.lastUrl) }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp)) {
@@ -154,17 +163,25 @@ private fun UrlBox(vm: MainViewModel) {
             OutlinedTextField(
                 value = url,
                 onValueChange = { url = it },
-                label = { Text("Video bağlantısı (m3u8 / mp4)") },
+                label = { Text("Film sayfası, YouTube ya da video bağlantısı") },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
             )
             Row(Modifier.padding(top = 8.dp)) {
-                Button(onClick = { vm.playUrl(url, null, emptyMap()) }, enabled = url.isNotBlank()) {
+                Button(onClick = { vm.playUrl(url.trim(), null, emptyMap()) }, enabled = url.isNotBlank()) {
                     Icon(Icons.Default.PlayArrow, null); Text("  Oynat")
                 }
                 Spacer(Modifier.width(8.dp))
-                OutlinedButton(onClick = { vm.search(url) }) { Text("YouTube ara") }
+                OutlinedButton(onClick = { Settings.lastUrl = url.trim(); onOpenPage(url.trim()) }, enabled = url.isNotBlank()) {
+                    Text("Sayfada aç")
+                }
             }
+            Text(
+                "Film siteleri için \"Sayfada aç\": oynatıcıda ▶'ya bas, video otomatik yakalanır.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.outline,
+                modifier = Modifier.padding(top = 4.dp),
+            )
         }
     }
 }

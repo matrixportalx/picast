@@ -36,6 +36,10 @@ object Settings {
         get() = prefs.getString("lastUrl", "") ?: ""
         set(v) = prefs.edit().putString("lastUrl", v).apply()
 
+    var lastPage: String
+        get() = prefs.getString("lastPage", "") ?: ""
+        set(v) = prefs.edit().putString("lastPage", v).apply()
+
     fun config() = PiConfig(host, port, token, name)
     fun isPaired() = host.isNotBlank() && token.isNotBlank()
 }

@@ -15,11 +15,22 @@ class PiApi(private val cfg: () -> PiConfig) {
         .readTimeout(20, TimeUnit.SECONDS)
         .build()
 
+    /** yt-dlp cozumlemesi uzun surer; ayri bir istemci kullanilir. */
+    private val slowClient = OkHttpClient.Builder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(130, TimeUnit.SECONDS)
+        .build()
+
     private val JSON = "application/json; charset=utf-8".toMediaType()
 
     data class Result(val ok: Boolean, val error: String = "", val data: JSONObject = JSONObject())
 
-    private suspend fun request(path: String, body: JSONObject? = null, method: String = "GET"): Result =
+    private suspend fun request(
+        path: String,
+        body: JSONObject? = null,
+        method: String = "GET",
+        slow: Boolean = false,
+    ): Result =
         withContext(Dispatchers.IO) {
             try {
                 val c = cfg()
@@ -27,7 +38,8 @@ class PiApi(private val cfg: () -> PiConfig) {
                 if (c.token.isNotBlank()) rb.header("Authorization", "Bearer ${c.token}")
                 if (body != null) rb.post(body.toString().toRequestBody(JSON))
                 else if (method == "POST") rb.post("{}".toRequestBody(JSON))
-                client.newCall(rb.build()).execute().use { resp ->
+                val http = if (slow) slowClient else client
+                http.newCall(rb.build()).execute().use { resp ->
                     val txt = resp.body?.string() ?: "{}"
                     val json = try { JSONObject(txt) } catch (e: Exception) { JSONObject() }
                     if (!resp.isSuccessful) {
@@ -64,4 +76,8 @@ class PiApi(private val cfg: () -> PiConfig) {
     }
 
     suspend fun search(q: String): Result = request("/api/yt/search?q=" + java.net.URLEncoder.encode(q, "UTF-8"))
+
+    /** Sayfa adresini Pi'deki yt-dlp ile cozdurur. */
+    suspend fun extract(url: String): Result =
+        request("/api/yt/extract?url=" + java.net.URLEncoder.encode(url, "UTF-8"), slow = true)
 }
