@@ -52,10 +52,10 @@ fun SettingsScreen(vm: MainViewModel, onDone: () -> Unit) {
             OutlinedButton(
                 onClick = {
                     vm.launch {
-                        vm.toast("Pi aranıyor…")
+                        msg = "Pi aranıyor…"
                         val list = PiDiscovery.find(vm.appContext)
                         if (list.isEmpty()) {
-                            msg = "✗ Bulunamadı. Aynı Wi-Fi ağında mısın?"
+                            msg = "✗ Bulunamadı. Aynı Wi-Fi ağında mısın? VPN kapalı mı?"
                         } else {
                             val p = list.first()
                             host = p.host
