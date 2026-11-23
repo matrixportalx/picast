@@ -2,6 +2,7 @@ package dev.oncu.picast
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -126,21 +127,25 @@ object PiDiscovery {
     // ---------- 2) Yerel ag taramasi ----------
 
     private suspend fun scanSubnet(context: Context): List<FoundPi> = withContext(Dispatchers.IO) {
-        val local = localIpv4(context) ?: return@withContext emptyList()
-        val prefix = local.substringBeforeLast('.', missingDelimiterValue = "")
-        if (prefix.isEmpty()) return@withContext emptyList()
+        val subnets = localSubnets(context)
+        if (subnets.isEmpty()) return@withContext emptyList()
 
-        val pool = Executors.newFixedThreadPool(48)
+        val pool = Executors.newFixedThreadPool(64)
         val done = ExecutorCompletionService<FoundPi?>(pool)
-        val tasks = (1..254).map { last ->
-            done.submit(Callable { probe(prefix, last) })
+        var submitted = 0
+        for (sub in subnets) {
+            for (i in 1 until sub.count) {
+                done.submit(Callable { probe(sub.base, i) })
+                submitted++
+            }
         }
 
         val out = mutableListOf<FoundPi>()
-        val deadline = System.currentTimeMillis() + 9000
-        while (out.isEmpty() && System.currentTimeMillis() < deadline) {
+        val deadline = System.currentTimeMillis() + 12000
+        while (out.isEmpty() && submitted > 0 && System.currentTimeMillis() < deadline) {
             try {
                 val f = done.poll(250, TimeUnit.MILLISECONDS) ?: continue
+                submitted--
                 f.get()?.let { out.add(it) }
             } catch (e: Exception) {
                 // tek tek hatalar onemsiz
@@ -151,11 +156,11 @@ object PiDiscovery {
     }
 
     /** Bir adres panel mi? (8080 acik ve /api/pair/status yanit veriyor) */
-    private fun probe(prefix: String, last: Int): FoundPi? {
-        val host = "$prefix.$last"
+    private fun probe(base: String, offset: Int): FoundPi? {
+        val host = "$base.$offset"
         try {
             Socket().use { s ->
-                s.connect(InetSocketAddress(host, PANEL_PORT), 400)
+                s.connect(InetSocketAddress(host, PANEL_PORT), 350)
             }
         } catch (e: Exception) {
             return null
@@ -172,18 +177,52 @@ object PiDiscovery {
         }
     }
 
-    /** Cihazin yerel IPv4 adresi (link properties'ten). */
-    private fun localIpv4(context: Context): String? {
+    /** Taranacak alt aglar. VPN agi atlanir (VPN aciksa yerel Wi-Fi adresi kullanilir). */
+    private data class Subnet(val base: String, val count: Int)
+
+    private fun localSubnets(context: Context): List<Subnet> {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            ?: return null
-        val network = cm.activeNetwork ?: return null
-        val props = cm.getLinkProperties(network) ?: return null
-        for (la in props.linkAddresses) {
-            val ip = la.address
-            if (ip is Inet4Address) return ip.hostAddress
+            ?: return emptyList()
+        val out = mutableListOf<Subnet>()
+        for (network in cm.allNetworks) {
+            val caps = cm.getNetworkCapabilities(network) ?: continue
+            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
+            val props = cm.getLinkProperties(network) ?: continue
+            for (la in props.linkAddresses) {
+                val ip = la.address
+                if (ip !is Inet4Address) continue
+                val addr = ip.hostAddress ?: continue
+                val prefixLen = la.prefixLength.coerceIn(8, 32)
+                val total = 1L shl (32 - prefixLen)
+                // Cok genis aglarda (/16 gibi) tum adresleri taramak cok yavas olur:
+                // sadece kendi /24'umuzu tara.
+                val count = if (total > 512) 256 else total.toInt()
+                val base = if (count == 256) {
+                    val o = addr.split(".")
+                    "${o[0]}.${o[1]}.${o[2]}"
+                } else {
+                    networkBase(addr, prefixLen)
+                }
+                out.add(Subnet(base, count))
+            }
         }
-        return null
+        return out.distinctBy { it.base }
     }
+
+    private fun networkBase(ip: String, prefixLen: Int): String {
+        val n = ipToLong(ip)
+        val mask = (0xFFFFFFFFL shl (32 - prefixLen)) and 0xFFFFFFFFL
+        return longToIp(n and mask)
+    }
+
+    private fun ipToLong(ip: String): Long =
+        ip.split(".").fold(0L) { acc, p -> (acc shl 8) or (p.toLongOrNull() ?: 0L) }
+
+    private fun longToIp(v: Long): String =
+        listOf(
+            (v shr 24) and 0xFF, (v shr 16) and 0xFF,
+            (v shr 8) and 0xFF, v and 0xFF,
+        ).joinToString(".")
 
     private fun header(text: String, name: String): String? =
         text.lineSequence()
