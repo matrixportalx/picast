@@ -11,6 +11,7 @@ import org.json.JSONObject
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     val snackbar = SnackbarHostState()
     val api = PiApi { Settings.config() }
+    val appContext = app.applicationContext
     var status: JSONObject? = null
     var searchResults: List<JSONObject> = emptyList()
 

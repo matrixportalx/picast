@@ -42,12 +42,33 @@ fun SettingsScreen(vm: MainViewModel, onDone: () -> Unit) {
             modifier = Modifier.fillMaxWidth(), singleLine = true,
         )
         Spacer(Modifier.height(12.dp))
-        Button(onClick = {
-            Settings.host = host.trim()
-            Settings.port = port.toIntOrNull() ?: 8080
-            Settings.name = name.trim().ifBlank { "Telefon" }
-            vm.toast("Kaydedildi")
-        }, modifier = Modifier.fillMaxWidth()) { Text("Bağlantı bilgilerini kaydet") }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = {
+                Settings.host = host.trim()
+                Settings.port = port.toIntOrNull() ?: 8080
+                Settings.name = name.trim().ifBlank { "Telefon" }
+                vm.toast("Kaydedildi")
+            }, modifier = Modifier.weight(1f)) { Text("Kaydet") }
+            OutlinedButton(
+                onClick = {
+                    vm.launch {
+                        vm.toast("Pi aranıyor…")
+                        val list = PiDiscovery.find(vm.appContext)
+                        if (list.isEmpty()) {
+                            msg = "✗ Bulunamadı. Aynı Wi-Fi ağında mısın?"
+                        } else {
+                            val p = list.first()
+                            host = p.host
+                            port = p.port.toString()
+                            Settings.host = p.host
+                            Settings.port = p.port
+                            msg = "✓ Bulundu: ${p.host}:${p.port}"
+                        }
+                    }
+                },
+                modifier = Modifier.weight(1f),
+            ) { Text("Cihazı ara") }
+        }
 
         Spacer(Modifier.height(20.dp))
         Text("Eşleştirme", style = MaterialTheme.typography.titleMedium)
