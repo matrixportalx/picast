@@ -20,11 +20,22 @@ Raspberry Pi 3B+ üzerindeki [pi-panel](https://github.com/) ile birlikte çalı
 
    Anahtar yoksa Actions "release" imzasız APK üretir (kurulum ama test için).
 
-2. APK: Actions sekmesinden indir.
+2. APK: Actions sekmesinden indir (veya Releases → `app-release.apk`).
 
-3. Uygulamada **⚙ → Pi adresi** gir (ör. `10.36.232.241`, port `8080`) → **Kaydet**.
+3. Uygulamada **⚙ → Cihazı ara** (Pi otomatik bulunur) ya da IP'yi elle gir → **Kaydet**.
 
 4. **Kodu TV'de göster** → TV ekranındaki 4 haneli kodu gir → **Eşleştir**.
+
+### Notlar
+
+- Uygulama yerel ağdaki **düz HTTP** sunucuya bağlanır; bu yüzden
+  `usesCleartextTraffic` açıktır. İnternet trafiği için geçerli değildir.
+- **Cihazı ara** iki yöntemi aynı anda dener: SSDP (UPnP) ve yerel ağ taraması.
+  VPN (ör. RethinkDNS) multicast'i engelliyorsa tarama yöntemi devreye girer.
+  VPN kullanıyorsan ağın "özel IP'leri yönlendirme" ayarını açman gerekebilir.
+- Aynı imzayla imzalı APK'lar üst üste kurulabilir; farklı imzalı sürüm
+  (örn. başka bir araçla yeniden imzalanmış) kurulumda "çakışma" hatası verir —
+  eski sürümü önce kaldır.
 
 ## Güvenlik
 
