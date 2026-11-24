@@ -1,6 +1,6 @@
 # PiCast
 
-Raspberry Pi 3B+ üzerindeki [pi-panel](https://github.com/) ile birlikte çalışan Android uygulaması.
+Raspberry Pi 3B+ üzerindeki [pi-panel](https://github.com/matrixportalx/pi-panel) (private) ile birlikte çalışan Android uygulaması.
 
 ## Ne yapar
 
