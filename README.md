@@ -26,7 +26,7 @@ Raspberry Pi 3B+ üzerindeki [pi-panel](https://github.com/) ile birlikte çalı
 
    Anahtar yoksa Actions "release" imzasız APK üretir (kurulum ama test için).
 
-2. APK: Actions sekmesinden indir (veya Releases → `app-release.apk`).
+2. APK: Releases → `app-release.apk` (yeni sürüm için `v*` etiketi push edilir).
 
 3. Uygulamada **⚙ → Cihazı ara** (Pi otomatik bulunur) ya da IP'yi elle gir → **Kaydet**.
 
