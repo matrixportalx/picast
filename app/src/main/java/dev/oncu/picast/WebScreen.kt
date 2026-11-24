@@ -1,6 +1,9 @@
 package dev.oncu.picast
 
 import android.annotation.SuppressLint
+import android.os.Build
+import android.os.Message
+import android.widget.Toast
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -52,11 +55,13 @@ private fun normalizeAddress(input: String): String {
 @Composable
 fun WebScreen(
     initialUrl: String?,
-    onSend: (url: String, title: String, headers: Map<String, String>, kind: String) -> Unit,
+    onSend: (url: String, title: String, headers: Map<String, String>, kind: String, subs: List<FoundSub>) -> Unit,
     onBack: () -> Unit,
 ) {
     val ctx = LocalContext.current
     val found = remember { mutableStateListOf<FoundMedia>() }
+    val subs = remember { mutableStateListOf<FoundSub>() }
+    var blocked by remember { mutableIntStateOf(0) }
     var address by remember { mutableStateOf(initialUrl ?: Settings.lastPage) }
     var showAll by remember { mutableStateOf(false) }
 
@@ -69,16 +74,34 @@ fun WebScreen(
             settings.loadsImagesAutomatically = true
             settings.cacheMode = WebSettings.LOAD_DEFAULT
             settings.javaScriptCanOpenWindowsAutomatically = false   // reklam acilir pencereleri
-            webChromeClient = WebChromeClient()
+            // Yeni pencere isteklerini (target=_blank, window.open) yakalayip atmak icin acik olmali;
+            // kapaliyken reklam ayni sekmede acilir ve film sayfasinin yerine gecer.
+            settings.setSupportMultipleWindows(true)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) settings.safeBrowsingEnabled = true
+            webChromeClient = object : WebChromeClient() {
+                override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message?): Boolean {
+                    AdBlocker.blockedCount.incrementAndGet()
+                    blocked = AdBlocker.blockedCount.get()
+                    return false                                     // acilir pencere engellendi
+                }
+            }
+            setDownloadListener { _, _, _, _, _ ->
+                // Sahte "indir" dugmeleri: hicbir dosya indirilmez
+                Toast.makeText(ctx, "İndirme engellendi", Toast.LENGTH_SHORT).show()
+            }
         }
     }
     val sniffer = remember {
-        VideoSniffer { m ->
-            if (found.none { it.url == m.url }) {
-                found.add(m)
-                found.sortBy { rank(it.kind) }
-            }
-        }.also { s ->
+        VideoSniffer(
+            onFound = { m ->
+                if (found.none { it.url == m.url }) {
+                    found.add(m)
+                    found.sortBy { rank(it.kind) }
+                }
+            },
+            onSub = { s -> if (subs.none { it.url == s.url } && subs.size < 30) subs.add(s) },
+            onBlocked = { blocked = AdBlocker.blockedCount.get() },
+        ).also { s ->
             s.attach(web) { page ->
                 address = page
                 Settings.lastPage = page
@@ -96,7 +119,7 @@ fun WebScreen(
     BackHandler { if (web.canGoBack()) web.goBack() else onBack() }
 
     fun go() {
-        found.clear(); sniffer.reset()
+        found.clear(); subs.clear(); sniffer.reset()
         web.loadUrl(normalizeAddress(address))
     }
 
@@ -112,6 +135,14 @@ fun WebScreen(
             )
             TextButton(onClick = { go() }) { Text("Git") }
         }
+        if (Settings.adBlock && blocked > 0) {
+            Text(
+                "🛡 $blocked reklam/yönlendirme engellendi",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.outline,
+                modifier = Modifier.padding(horizontal = 8.dp),
+            )
+        }
 
         if (found.isEmpty()) {
             Text(
@@ -125,7 +156,7 @@ fun WebScreen(
                 Column(Modifier.padding(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Bulunan video (${found.size})", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                        if (found.size > 1) TextButton(onClick = { showAll = !showAll }) {
+                        if (found.size > 1 || subs.isNotEmpty()) TextButton(onClick = { showAll = !showAll }) {
                             Text(if (showAll) "Daralt" else "Tümü")
                         }
                     }
@@ -145,9 +176,25 @@ fun WebScreen(
                                 web.evaluateJavascript(
                                     "document.querySelectorAll('video').forEach(function(v){v.pause()})", null,
                                 )
-                                onSend(m.url, m.title, VideoSniffer.headersFor(m, ua), m.kind)
+                                onSend(m.url, m.title, VideoSniffer.headersFor(m, ua), m.kind, subs.toList())
                             }) { Text("TV'ye") }
                         }
+                    }
+                    Text(
+                        if (subs.isEmpty()) "Altyazı bulunamadı. Varsa oynatıcıda altyazıyı açınca yakalanır."
+                        else "Altyazı: " + subs.joinToString(", ") { it.label }.take(80),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (subs.any { it.lang == "tr" }) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.outline,
+                        maxLines = 1,
+                    )
+                    if (showAll) subs.take(10).forEach { s ->
+                        Text(
+                            "  • ${s.label} · " + s.url.substringAfter("://").take(50),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.outline,
+                            maxLines = 1,
+                        )
                     }
                 }
             }

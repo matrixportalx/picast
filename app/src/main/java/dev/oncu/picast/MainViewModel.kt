@@ -17,6 +17,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         refreshLoop()
+        viewModelScope.launch { AdBlocker.load(appContext) }   // indirilmis engelleme listesi
     }
 
     private fun refreshLoop() {
@@ -38,15 +39,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { block() }
     }
 
-    fun playUrl(url: String, title: String?, headers: Map<String, String>, kind: String = "") {
+    fun playUrl(
+        url: String,
+        title: String?,
+        headers: Map<String, String>,
+        kind: String = "",
+        subs: List<FoundSub> = emptyList(),
+    ) {
         if (!Settings.isPaired()) {
             toast("Önce eşleştirme yap (⚙ ayarlar)")
             return
         }
         viewModelScope.launch {
             val h = headers.filterValues { it.isNotBlank() }
-            val r = api.play(url, title, h)
-            toast(if (r.ok) "TV'ye gönderildi${if (kind.isNotBlank()) " ($kind)" else ""}" else "✗ ${r.error}")
+            val r = api.play(url, title, h, VideoSniffer.subsJson(subs))
+            val extra = buildList {
+                if (kind.isNotBlank()) add(kind)
+                if (subs.isNotEmpty()) add("${subs.size} altyazı")
+            }.joinToString(", ")
+            toast(if (r.ok) "TV'ye gönderildi${if (extra.isNotBlank()) " ($extra)" else ""}" else "✗ ${r.error}")
         }
     }
 

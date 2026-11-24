@@ -1,6 +1,11 @@
 package dev.oncu.picast
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Alignment
+import java.text.DateFormat
+import java.util.Date
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -19,7 +24,7 @@ fun SettingsScreen(vm: MainViewModel, onDone: () -> Unit) {
     var msg by remember { mutableStateOf("") }
     var ok by remember { mutableStateOf(false) }
 
-    Column(Modifier.fillMaxSize().padding(12.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
         Text("Pi bağlantısı", style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(8.dp))
         OutlinedTextField(
@@ -71,6 +76,9 @@ fun SettingsScreen(vm: MainViewModel, onDone: () -> Unit) {
         }
 
         Spacer(Modifier.height(20.dp))
+        AdBlockSettings(vm)
+
+        Spacer(Modifier.height(20.dp))
         Text("Eşleştirme", style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(6.dp))
         Text(
@@ -114,4 +122,53 @@ fun SettingsScreen(vm: MainViewModel, onDone: () -> Unit) {
             Text(msg, color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
         }
     }
+}
+
+@Composable
+private fun AdBlockSettings(vm: MainViewModel) {
+    var adBlock by remember { mutableStateOf(Settings.adBlock) }
+    var redirects by remember { mutableStateOf(Settings.blockRedirects) }
+    var info by remember { mutableStateOf(listInfo()) }
+    var busy by remember { mutableStateOf(false) }
+
+    Text("Reklam ve zararlı site koruması", style = MaterialTheme.typography.titleMedium)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Reklam / zararlı alan adlarını engelle", Modifier.weight(1f))
+        Switch(checked = adBlock, onCheckedChange = { adBlock = it; Settings.adBlock = it })
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Başka siteye kendiliğinden yönlendirmeyi engelle", Modifier.weight(1f))
+        Switch(checked = redirects, onCheckedChange = { redirects = it; Settings.blockRedirects = it })
+    }
+    Text(
+        info + "\nAçılır pencereler ve dosya indirmeleri her zaman engellenir. " +
+            "Google Safe Browsing zararlı sayfaları açmaz.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.outline,
+    )
+    Spacer(Modifier.height(6.dp))
+    OutlinedButton(
+        enabled = !busy,
+        onClick = {
+            busy = true
+            vm.launch {
+                try {
+                    val n = AdBlocker.update(vm.appContext)
+                    Settings.adListUpdated = System.currentTimeMillis()
+                    vm.toast("Liste güncellendi: $n alan adı")
+                } catch (e: Exception) {
+                    vm.toast("✗ Liste indirilemedi: ${e.message}")
+                }
+                info = listInfo()
+                busy = false
+            }
+        },
+        modifier = Modifier.fillMaxWidth(),
+    ) { Text(if (busy) "İndiriliyor…" else "Engelleme listesini güncelle (StevenBlack)") }
+}
+
+private fun listInfo(): String {
+    val t = Settings.adListUpdated
+    val date = if (t > 0) DateFormat.getDateInstance(DateFormat.SHORT).format(Date(t)) else "hiç (yalnızca gömülü liste)"
+    return "Liste: ${AdBlocker.listSize} alan adı · son güncelleme: $date"
 }

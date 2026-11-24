@@ -40,6 +40,20 @@ object Settings {
         get() = prefs.getString("lastPage", "") ?: ""
         set(v) = prefs.edit().putString("lastPage", v).apply()
 
+    /** Reklam / zararli yazilim engelleyici (varsayilan acik). */
+    var adBlock: Boolean
+        get() = prefs.getBoolean("adBlock", true)
+        set(v) = prefs.edit().putBoolean("adBlock", v).apply()
+
+    /** Sayfanin kendi kendine baska siteye gecmesini engelle (reklam yonlendirmeleri). */
+    var blockRedirects: Boolean
+        get() = prefs.getBoolean("blockRedirects", true)
+        set(v) = prefs.edit().putBoolean("blockRedirects", v).apply()
+
+    var adListUpdated: Long
+        get() = prefs.getLong("adListUpdated", 0L)
+        set(v) = prefs.edit().putLong("adListUpdated", v).apply()
+
     fun config() = PiConfig(host, port, token, name)
     fun isPaired() = host.isNotBlank() && token.isNotBlank()
 }

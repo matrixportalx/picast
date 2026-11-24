@@ -8,6 +8,12 @@ Raspberry Pi 3B+ üzerindeki [pi-panel](https://github.com/) ile birlikte çalı
   `.m3u8` / `.mp4` adresleri yakalanır ve listede görünür. "Gönder" ile TV'de oynatılır.
 - **Oturum bilgisi aktarımı:** Referer, User-Agent ve çerezler Pi'ye iletilir. Cloudflare ya da
   başka bir bot koruması olan sitelerde video dosyası doğrudan sunucudan çekilir.
+- **Altyazı yakalama:** Sayfanın yüklediği `.vtt` / `.srt` / `.ass` dosyaları, `<track>` etiketleri ve
+  oynatıcı ayarlarındaki altyazı adresleri yakalanır, videoyla birlikte Pi'ye gönderilir.
+  Türkçe olan TV'de otomatik seçilir (pi-panel'in `subs` desteği gerekir).
+- **Reklam ve zararlı site koruması:** reklam/pop-under alan adları engellenir (gömülü liste,
+  ⚙'den StevenBlack listesiyle güncellenebilir). Açılır pencereler, dosya indirmeleri ve sayfanın
+  kendiliğinden başka siteye yönlenmesi engellenir; Google Safe Browsing açıktır.
 - **YouTube araması ve oynatma** panelin arama motorunu kullanır.
 - **Uzaktan kumanda:** oynat/duraklat, ileri-geri, ses.
 - **Paylaşma:** Başka bir uygulamadan link paylaş, PiCast'e gönder.

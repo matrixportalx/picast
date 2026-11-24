@@ -58,8 +58,14 @@ class PiApi(private val cfg: () -> PiConfig) {
     suspend fun pairFinish(code: String): Result =
         request("/api/pair/finish", JSONObject().put("code", code).put("name", Settings.name), "POST")
 
-    suspend fun play(url: String, title: String?, headers: Map<String, String>?): Result {
+    suspend fun play(
+        url: String,
+        title: String?,
+        headers: Map<String, String>?,
+        subs: org.json.JSONArray? = null,
+    ): Result {
         val b = JSONObject().put("action", "play").put("url", url)
+        if (subs != null && subs.length() > 0) b.put("subs", subs)
         if (!title.isNullOrBlank()) b.put("title", title)
         if (!headers.isNullOrEmpty()) {
             val h = JSONObject()

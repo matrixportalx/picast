@@ -98,8 +98,8 @@ fun App() {
             when (screen) {
                 "web" -> WebScreen(
                     initialUrl = webStart,
-                    onSend = { url, title, headers, kind ->
-                        vm.playUrl(url, title, headers, kind)
+                    onSend = { url, title, headers, kind, subs ->
+                        vm.playUrl(url, title, headers, kind, subs)
                         webStart = null
                         screen = "home"
                     },
