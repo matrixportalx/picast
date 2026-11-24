@@ -25,6 +25,8 @@ object AdBlocker {
     const val HOSTS_URL = "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts"
     private const val HOSTS_FILE = "adblock-hosts.txt"
 
+    private val BUILTIN: Set<String> = builtin()
+
     @Volatile private var hosts: Set<String> = BUILTIN
     @Volatile var listSize: Int = BUILTIN.size
         private set
@@ -111,8 +113,6 @@ object AdBlocker {
      * Film sitelerinde sik gorulen reklam / pop-under / izleme aglari.
      * Video CDN'lerine dokunmamak icin yalnizca reklam amacli alan adlari.
      */
-    private val BUILTIN: Set<String> by lazy { builtin() }   // lazy: ustteki alanlar bunu erken kullaniyor
-
     private fun builtin(): Set<String> = setOf(
         // Google reklam / izleme
         "doubleclick.net", "googlesyndication.com", "googleadservices.com", "adservice.google.com",
