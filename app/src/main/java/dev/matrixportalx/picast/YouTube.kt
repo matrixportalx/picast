@@ -2,7 +2,16 @@ package dev.matrixportalx.picast
 
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.schabi.newpipe.extractor.Image
+import org.schabi.newpipe.extractor.InfoItem
+import org.schabi.newpipe.extractor.ListExtractor
 import org.schabi.newpipe.extractor.MediaFormat
+import org.schabi.newpipe.extractor.Page
+import org.schabi.newpipe.extractor.channel.ChannelInfo
+import org.schabi.newpipe.extractor.channel.tabs.ChannelTabInfo
+import org.schabi.newpipe.extractor.channel.tabs.ChannelTabs
+import org.schabi.newpipe.extractor.feed.FeedInfo
+import org.schabi.newpipe.extractor.kiosk.KioskInfo
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.downloader.Downloader
@@ -74,16 +83,128 @@ object YouTube {
 
     fun isYouTube(url: String): Boolean = YT_RE.containsMatchIn(url.trim())
 
-    data class Item(val title: String, val channel: String, val durationSec: Long, val url: String)
+    // ---------------------------------------------------------------- listeler
+    // Asagidaki fonksiyonlarin hepsi ag islemi yapar: IO thread'inde cagir.
 
-    /** Video aramasi. Ag islemi yapar: IO thread'inde cagir. */
-    fun search(q: String): List<Item> {
+    /** Listelerde gosterilen video. */
+    data class Video(
+        val url: String,
+        val title: String,
+        val channel: String,
+        val channelUrl: String?,
+        val thumb: String?,
+        val durationSec: Long,
+        val views: Long,
+        val ago: String?,
+        val uploadedAt: Long?,      // epoch ms; akis siralamasi icin
+        val live: Boolean,
+    )
+
+    data class Channel(
+        val url: String,
+        val name: String,
+        val avatar: String?,
+        val banner: String?,
+        val subscribers: Long,
+    )
+
+    /** Devami olan liste ("daha fazla yukle"). */
+    class Pager internal constructor(
+        private var next: Page?,
+        private val more: (Page) -> ListExtractor.InfoItemsPage<InfoItem>,
+    ) {
+        val hasMore: Boolean get() = next != null
+        fun loadMore(): List<Video> {
+            val p = next ?: return emptyList()
+            val page = more(p)
+            next = page.nextPage?.takeIf { page.hasNextPage() }
+            return toVideos(page.items)
+        }
+    }
+
+    data class Listing(val items: List<Video>, val pager: Pager?)
+
+    /** Kucuk resimlerden listeye uygun boyuttakini secer (cok buyuk olani indirme). */
+    private fun pickImage(images: List<Image>?, want: Int = 360): String? {
+        if (images.isNullOrEmpty()) return null
+        val known = images.filter { it.height > 0 }
+        if (known.isEmpty()) return images.first().url
+        return (known.filter { it.height >= want }.minByOrNull { it.height } ?: known.maxByOrNull { it.height })?.url
+    }
+
+    private fun toVideos(items: List<InfoItem>): List<Video> = items.filterIsInstance<StreamInfoItem>().map { s ->
+        val at = runCatching { s.uploadDate?.instant?.toEpochMilli() }.getOrNull()
+        Video(
+            url = s.url,
+            title = s.name.orEmpty(),
+            channel = s.uploaderName.orEmpty(),
+            channelUrl = s.uploaderUrl,
+            thumb = pickImage(s.thumbnails),
+            durationSec = s.duration,
+            views = s.viewCount,
+            ago = s.textualUploadDate?.takeIf { it.isNotBlank() && !it.first().isDigit() } ?: at?.let { agoText(it) },
+            uploadedAt = at,
+            live = s.streamType == StreamType.LIVE_STREAM || s.streamType == StreamType.AUDIO_LIVE_STREAM,
+        )
+    }
+
+    /** "3 saat önce" gibi; RSS akisi tarih metni vermiyor. */
+    fun agoText(epochMs: Long): String {
+        val s = (System.currentTimeMillis() - epochMs) / 1000
+        return when {
+            s < 60 -> "az önce"
+            s < 3600 -> "${s / 60} dakika önce"
+            s < 86400 -> "${s / 3600} saat önce"
+            s < 7 * 86400 -> "${s / 86400} gün önce"
+            s < 30 * 86400 -> "${s / (7 * 86400)} hafta önce"
+            s < 365 * 86400 -> "${s / (30 * 86400)} ay önce"
+            else -> "${s / (365 * 86400)} yıl önce"
+        }
+    }
+
+    fun search(q: String): Listing {
         init()
         val yt = ServiceList.YouTube
-        val info = SearchInfo.getInfo(yt, yt.searchQHFactory.fromQuery(q, listOf(YoutubeSearchQueryHandlerFactory.VIDEOS), ""))
-        return info.relatedItems.filterIsInstance<StreamInfoItem>().map {
-            Item(it.name.orEmpty(), it.uploaderName.orEmpty(), it.duration, it.url)
-        }
+        val handler = yt.searchQHFactory.fromQuery(q, listOf(YoutubeSearchQueryHandlerFactory.VIDEOS), "")
+        val info = SearchInfo.getInfo(yt, handler)
+        return Listing(toVideos(info.relatedItems), Pager(info.nextPage) { SearchInfo.getMoreItems(yt, handler, it) })
+    }
+
+    /** Kanal bilgisi ve "Videolar" sekmesi. */
+    fun channel(url: String): Pair<Channel, Listing> {
+        init()
+        val yt = ServiceList.YouTube
+        val info = ChannelInfo.getInfo(yt, url)
+        val ch = Channel(
+            url = info.url, name = info.name.orEmpty(), avatar = pickImage(info.avatars, 176),
+            banner = pickImage(info.banners, 300), subscribers = info.subscriberCount,
+        )
+        val tab = info.tabs.firstOrNull { ChannelTabs.VIDEOS in it.contentFilters } ?: return ch to Listing(emptyList(), null)
+        val t = ChannelTabInfo.getInfo(yt, tab)
+        return ch to Listing(toVideos(t.relatedItems), Pager(t.nextPage) { ChannelTabInfo.getMoreItems(yt, tab, it) })
+    }
+
+    /** Kanalin son videolari (YouTube RSS; hizli ve hafif, abonelik akisi icin). */
+    fun feed(channelUrl: String): List<Video> {
+        init()
+        return toVideos(FeedInfo.getInfo(ServiceList.YouTube, channelUrl).relatedItems)
+    }
+
+    /**
+     * YouTube'un kesfet listeleri. 2026-11'de (v0.27.1) yalnizca bu ikisi icerik donduruyor;
+     * trending_music / trending_movies_and_shows bos, trending_podcasts_episodes hata veriyor.
+     */
+    val KIOSKS = listOf(
+        "trending_gaming" to "Oyun",
+        "live" to "Canlı",
+    )
+
+    fun kiosk(id: String): Listing {
+        init()
+        val ex = ServiceList.YouTube.kioskList.getExtractorById(id, null)
+        ex.fetchPage()
+        val info = KioskInfo.getInfo(ex)
+        return Listing(toVideos(info.relatedItems), null)
     }
 
     data class Track(val url: String, val lang: String?, val title: String)

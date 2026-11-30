@@ -63,5 +63,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     // YouTube adreslerini telefonda cozmek icin (GPLv3)
     implementation("com.github.teamnewpipe:NewPipeExtractor:v0.27.1")
+    // Video kucuk resimleri ve kanal avatarlari
+    implementation("io.coil-kt:coil-compose:2.7.0")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
 }

@@ -52,6 +52,7 @@ fun SettingsScreen(vm: MainViewModel, onDone: () -> Unit) {
                 Settings.host = host.trim()
                 Settings.port = port.toIntOrNull() ?: 8080
                 Settings.name = name.trim().ifBlank { "Telefon" }
+                vm.refreshPaired()
                 vm.toast("Kaydedildi")
             }, modifier = Modifier.weight(1f)) { Text("Kaydet") }
             OutlinedButton(
@@ -111,6 +112,7 @@ fun SettingsScreen(vm: MainViewModel, onDone: () -> Unit) {
                 val r = vm.api.pairFinish(code.trim())
                 if (r.ok) {
                     Settings.token = r.data.optString("token")
+                    vm.refreshPaired()                     // ust cubuk hemen "TV" gostersin
                     msg = "✓ Eşleştirildi"
                     ok = true
                     vm.toast("Eşleştirme tamam")

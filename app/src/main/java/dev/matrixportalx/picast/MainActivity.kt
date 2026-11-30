@@ -3,43 +3,46 @@ package dev.matrixportalx.picast
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Subscriptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import kotlinx.coroutines.launch
-import org.json.JSONObject
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         Settings.init(this)
-        setContent {
-            MaterialTheme(colorScheme = darkColorScheme()) {
-                App()
-            }
-        }
+        Subscriptions.init(this)
+        setContent { PiCastTheme { App() } }
         handleIntent(intent)
     }
 
     private fun handleIntent(intent: Intent?) {
         if (intent?.action == Intent.ACTION_SEND) {
-            val url = intent.getStringExtra(Intent.EXTRA_TEXT)
-            if (!url.isNullOrBlank()) {
-                Shared.pendingUrl = url
-            }
+            val text = intent.getStringExtra(Intent.EXTRA_TEXT)
+            if (!text.isNullOrBlank()) Shared.pendingUrl = text
         }
     }
 
@@ -49,204 +52,141 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/** Paylasilan baglanti; uygulama acikken gelirse de islenir (Compose durumu). */
 object Shared {
-    var pendingUrl: String? = null
+    var pendingUrl by mutableStateOf<String?>(null)
+}
+
+private enum class Tab(val label: String, val icon: ImageVector) {
+    Feed("Akış", Icons.Rounded.Home),
+    Search("Ara", Icons.Rounded.Search),
+    Subs("Abonelikler", Icons.Rounded.Subscriptions),
+    Web("Web", Icons.Rounded.Public),
+}
+
+/** Sekmelerin ustune acilan ekranlar; geri tusu once bunlari kapatir. */
+private sealed interface Overlay {
+    data class Channel(val url: String) : Overlay
+    data object Remote : Overlay
+    data object Settings : Overlay
+}
+
+@Composable
+fun App() {
+    val vm: MainViewModel = viewModel()
+    var tab by rememberSaveable { mutableStateOf(Tab.Feed) }
+    val stack = remember { mutableStateListOf<Overlay>() }
+    var webStart by remember { mutableStateOf<String?>(null) }
+    val import = rememberImportLauncher(vm)
+
+    fun openPage(url: String) {
+        webStart = url
+        stack.clear()
+        tab = Tab.Web
+    }
+
+    // Paylasilan baglanti: YouTube / dogrudan video TV'ye, diger sayfalar tarayicida
+    LaunchedEffect(Shared.pendingUrl) {
+        val shared = Shared.pendingUrl ?: return@LaunchedEffect
+        Shared.pendingUrl = null
+        val url = Regex("https?://\\S+").find(shared)?.value ?: shared.trim()
+        if (VideoSniffer.kindFromUrl(url) != null || YouTube.isYouTube(url)) vm.playUrl(url, null, emptyMap())
+        else openPage(url)
+    }
+
+    // Geri tusu: once ust ekran, sonra Akis sekmesi, en son uygulamadan cikis
+    BackHandler(enabled = stack.isNotEmpty()) { stack.removeAt(stack.lastIndex) }
+    BackHandler(enabled = stack.isEmpty() && tab != Tab.Feed && tab != Tab.Web) { tab = Tab.Feed }
+
+    val miniPlayer: @Composable () -> Unit = { MiniPlayer(vm) { stack.add(Overlay.Remote) } }
+
+    when (val top = stack.lastOrNull()) {
+        is Overlay.Channel -> ChannelScreen(vm, top.url, onBack = { stack.removeAt(stack.lastIndex) }, bottomBar = miniPlayer)
+        Overlay.Remote -> RemoteScreen(vm, onBack = { stack.removeAt(stack.lastIndex) })
+        Overlay.Settings -> SettingsPage(vm, onBack = { stack.removeAt(stack.lastIndex) })
+        null -> Scaffold(
+            topBar = { TopBar(vm, tab.label, onSettings = { stack.add(Overlay.Settings) }) },
+            bottomBar = {
+                Column {
+                    miniPlayer()
+                    NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+                        Tab.entries.forEach { t ->
+                            NavigationBarItem(
+                                selected = tab == t,
+                                onClick = { tab = t },
+                                icon = { Icon(t.icon, null) },
+                                label = { Text(t.label) },
+                            )
+                        }
+                    }
+                }
+            },
+            snackbarHost = { SnackbarHost(vm.snackbar) },
+        ) { pad ->
+            Box(Modifier.padding(pad).fillMaxSize()) {
+                val channel: (String) -> Unit = { stack.add(Overlay.Channel(it)) }
+                when (tab) {
+                    Tab.Feed -> FeedScreen(vm, channel, onImport = import, onSearch = { tab = Tab.Search })
+                    Tab.Search -> SearchScreen(vm, channel, onOpenPage = ::openPage)
+                    Tab.Subs -> SubscriptionsScreen(vm, channel, onImport = import)
+                    Tab.Web -> Box(Modifier.padding(horizontal = 8.dp)) {
+                        WebScreen(
+                            initialUrl = webStart,
+                            onSend = { url, title, headers, kind, subs ->
+                                vm.playUrl(url, title, headers, kind, subs)
+                                webStart = null
+                            },
+                            onBack = { webStart = null; tab = Tab.Feed },
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun App() {
-    val vm: MainViewModel = viewModel()
-    var screen by remember { mutableStateOf("home") }
-    var webStart by remember { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(Shared.pendingUrl) {
-        Shared.pendingUrl?.let { shared ->
-            // Paylasilan metnin icindeki ilk adres
-            val url = Regex("https?://\\S+").find(shared)?.value ?: shared.trim()
-            if (VideoSniffer.kindFromUrl(url) != null || YouTube.isYouTube(url)) {
-                vm.playUrl(url, null, emptyMap())          // dogrudan video ya da YouTube adresi
-            } else {
-                webStart = url                             // film sayfasi: tarayicida ac
-                screen = "web"
+private fun TopBar(vm: MainViewModel, title: String, onSettings: () -> Unit) {
+    TopAppBar(
+        title = { Text(title, fontWeight = FontWeight.Bold) },
+        actions = {
+            // TV baglanti durumu: dokununca ayarlar
+            val (color, text) = when {
+                !vm.paired -> MaterialTheme.colorScheme.error to "Eşleştir"
+                vm.piOnline -> Color(0xFF4CD08A) to "TV"
+                else -> Color(0xFFFFB74D) to "TV yok"
             }
-            Shared.pendingUrl = null
-        }
-    }
+            Row(
+                Modifier
+                    .clip(CircleShape)
+                    .clickable(onClick = onSettings)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(8.dp).clip(CircleShape).background(color))
+                Spacer(Modifier.width(6.dp))
+                Text(text, style = MaterialTheme.typography.labelLarge)
+            }
+            IconButton(onClick = onSettings) { Icon(Icons.Rounded.Settings, "Ayarlar") }
+        },
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+    )
+}
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SettingsPage(vm: MainViewModel, onBack: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = {
-                    Column {
-                        Text("PiCast", fontWeight = FontWeight.Bold)
-                        Text(
-                            if (Settings.isPaired()) "${Settings.host}:${Settings.port}" else "Eşleştirilmemiş",
-                            style = MaterialTheme.typography.labelSmall,
-                        )
-                    }
-                },
-                actions = {
-                    IconButton(onClick = { screen = "web" }) { Text("🌐") }
-                    IconButton(onClick = { screen = "settings" }) { Text("⚙") }
-                },
+                title = { Text("Ayarlar") },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Geri") } },
             )
         },
         snackbarHost = { SnackbarHost(vm.snackbar) },
     ) { pad ->
-        Column(Modifier.padding(pad).fillMaxSize().padding(12.dp)) {
-            when (screen) {
-                "web" -> WebScreen(
-                    initialUrl = webStart,
-                    onSend = { url, title, headers, kind, subs ->
-                        vm.playUrl(url, title, headers, kind, subs)
-                        webStart = null
-                        screen = "home"
-                    },
-                    onBack = { webStart = null; screen = "home" },
-                )
-
-                "settings" -> SettingsScreen(vm, onDone = { screen = "home" })
-
-                else -> {
-                    NowPlaying(vm)
-                    Spacer(Modifier.height(12.dp))
-                    UrlBox(vm) { page -> webStart = page; screen = "web" }
-                    Spacer(Modifier.height(12.dp))
-                    SearchBox(vm)
-                    Spacer(Modifier.height(12.dp))
-                    Remote(vm)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun NowPlaying(vm: MainViewModel) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.PlayArrow, contentDescription = null)
-                Text(
-                    vm.status?.optString("title").orEmpty().ifBlank { "Şu an bir şey oynatılmıyor" },
-                    Modifier.padding(start = 8.dp).weight(1f),
-                    fontWeight = FontWeight.Bold, maxLines = 2,
-                )
-            }
-            val pos = vm.status?.optDouble("pos", -1.0) ?: -1.0
-            val dur = vm.status?.optDouble("duration", -1.0) ?: -1.0
-            if (dur > 0) {
-                Spacer(Modifier.height(6.dp))
-                LinearProgressIndicator(
-                    progress = { (pos / dur).toFloat().coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Text("${fmt(pos)} / ${fmt(dur)}  ·  ${vm.status?.optString("codec") ?: ""}", style = MaterialTheme.typography.labelSmall)
-            }
-        }
-    }
-}
-
-private fun fmt(s: Double): String {
-    if (s < 0) return "--:--"
-    val t = s.toLong()
-    return "%d:%02d".format(t / 60, t % 60)
-}
-
-@Composable
-private fun UrlBox(vm: MainViewModel, onOpenPage: (String) -> Unit) {
-    var url by remember { mutableStateOf(Settings.lastUrl) }
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp)) {
-            Text("Bağlantı gönder", fontWeight = FontWeight.Bold)
-            OutlinedTextField(
-                value = url,
-                onValueChange = { url = it },
-                label = { Text("Film sayfası, YouTube ya da video bağlantısı") },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-            )
-            Row(Modifier.padding(top = 8.dp)) {
-                Button(onClick = { vm.playUrl(url.trim(), null, emptyMap()) }, enabled = url.isNotBlank()) {
-                    Icon(Icons.Default.PlayArrow, null); Text("  Oynat")
-                }
-                Spacer(Modifier.width(8.dp))
-                OutlinedButton(onClick = { Settings.lastUrl = url.trim(); onOpenPage(url.trim()) }, enabled = url.isNotBlank()) {
-                    Text("Sayfada aç")
-                }
-            }
-            Text(
-                "Film siteleri için \"Sayfada aç\": oynatıcıda ▶'ya bas, video otomatik yakalanır.",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.outline,
-                modifier = Modifier.padding(top = 4.dp),
-            )
-        }
-    }
-}
-
-@Composable
-private fun SearchBox(vm: MainViewModel) {
-    var q by remember { mutableStateOf("") }
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp)) {
-            Text("YouTube araması", fontWeight = FontWeight.Bold)
-            Row(Modifier.padding(top = 8.dp)) {
-                OutlinedTextField(
-                    value = q, onValueChange = { q = it }, label = { Text("Ne izlemek istersin?") },
-                    modifier = Modifier.weight(1f), singleLine = true,
-                )
-                Spacer(Modifier.width(8.dp))
-                IconButton(onClick = { vm.search(q) }, enabled = q.isNotBlank()) { Icon(Icons.Default.Refresh, null) }
-            }
-            if (vm.searchResults.isNotEmpty()) {
-                Spacer(Modifier.height(8.dp))
-                LazyColumn(Modifier.heightIn(max = 260.dp)) {
-                    items(vm.searchResults) { r ->
-                        val title = r.optString("title")
-                        val id = r.optString("id")
-                        val dur = r.optInt("duration")
-                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                            Column(Modifier.weight(1f)) {
-                                Text(title, maxLines = 2, style = MaterialTheme.typography.bodyMedium)
-                                Text(
-                                    r.optString("channel") + if (dur > 0) " · ${fmt(dur.toDouble())}" else "",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.outline,
-                                )
-                            }
-                            val url = r.optString("url").ifBlank { "https://www.youtube.com/watch?v=$id" }
-                            IconButton(onClick = { vm.playUrl(url, title, emptyMap()) }) {
-                                Icon(Icons.Default.PlayArrow, null)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun Remote(vm: MainViewModel) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp)) {
-            Text("Uzaktan kumanda", fontWeight = FontWeight.Bold)
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-                OutlinedButton(onClick = { vm.action("seek", JSONObject().put("sec", -30)) }) { Text("⏪ 30") }
-                OutlinedButton(onClick = { vm.action("seek", JSONObject().put("sec", -10)) }) { Text("↺ 10") }
-                FilledTonalButton(onClick = { vm.togglePause() }) {
-                    Text(if (vm.status?.optBoolean("paused") == true) "▶" else "⏸")
-                }
-                OutlinedButton(onClick = { vm.action("seek", JSONObject().put("sec", 10)) }) { Text("10 ↻") }
-                OutlinedButton(onClick = { vm.action("seek", JSONObject().put("sec", 30)) }) { Text("30 ⏩") }
-            }
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-                OutlinedButton(onClick = { vm.action("volume", JSONObject().put("delta", -10)) }) { Text("🔉 −") }
-                OutlinedButton(onClick = { vm.action("volume", JSONObject().put("delta", 10)) }) { Text("🔊 +") }
-                OutlinedButton(onClick = { vm.action("stop") }) { Text("⏹") }
-            }
-        }
+        Box(Modifier.padding(pad)) { SettingsScreen(vm, onDone = onBack) }
     }
 }
