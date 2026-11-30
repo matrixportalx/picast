@@ -63,9 +63,14 @@ class PiApi(private val cfg: () -> PiConfig) {
         title: String?,
         headers: Map<String, String>?,
         subs: org.json.JSONArray? = null,
+        audio: JSONObject? = null,
+        audios: org.json.JSONArray? = null,
     ): Result {
         val b = JSONObject().put("action", "play").put("url", url)
         if (subs != null && subs.length() > 0) b.put("subs", subs)
+        // audio: url yalnizca goruntu, ses ayri (YouTube); audios: ek ses parcalari (dublaj)
+        if (audio != null) b.put("audio", audio)
+        if (audios != null && audios.length() > 0) b.put("audios", audios)
         if (!title.isNullOrBlank()) b.put("title", title)
         if (!headers.isNullOrEmpty()) {
             val h = JSONObject()

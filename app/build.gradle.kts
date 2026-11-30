@@ -11,8 +11,8 @@ android {
         applicationId = "dev.matrixportalx.picast"
         minSdk = 24
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.0.6"
+        versionCode = 8
+        versionName = "1.1.0"
     }
 
     signingConfigs {
@@ -38,6 +38,8 @@ android {
         }
     }
     compileOptions {
+        // NewPipeExtractor java.nio kullanir; minSdk 33'ten dusuk oldugu icin gerekli
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -59,4 +61,7 @@ dependencies {
     implementation("androidx.webkit:webkit:1.12.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    // YouTube adreslerini telefonda cozmek icin (GPLv3)
+    implementation("com.github.teamnewpipe:NewPipeExtractor:v0.27.1")
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
 }

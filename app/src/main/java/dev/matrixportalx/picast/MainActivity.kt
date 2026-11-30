@@ -64,8 +64,8 @@ fun App() {
         Shared.pendingUrl?.let { shared ->
             // Paylasilan metnin icindeki ilk adres
             val url = Regex("https?://\\S+").find(shared)?.value ?: shared.trim()
-            if (VideoSniffer.kindFromUrl(url) != null) {
-                vm.playUrl(url, null, emptyMap())          // dogrudan video adresi
+            if (VideoSniffer.kindFromUrl(url) != null || YouTube.isYouTube(url)) {
+                vm.playUrl(url, null, emptyMap())          // dogrudan video ya da YouTube adresi
             } else {
                 webStart = url                             // film sayfasi: tarayicida ac
                 screen = "web"
@@ -211,12 +211,13 @@ private fun SearchBox(vm: MainViewModel) {
                             Column(Modifier.weight(1f)) {
                                 Text(title, maxLines = 2, style = MaterialTheme.typography.bodyMedium)
                                 Text(
-                                    r.optString("channel") + if (dur > 0) " · ${dur / 60} dk" else "",
+                                    r.optString("channel") + if (dur > 0) " · ${fmt(dur.toDouble())}" else "",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.outline,
                                 )
                             }
-                            IconButton(onClick = { vm.playUrl("https://www.youtube.com/watch?v=$id", title, emptyMap()) }) {
+                            val url = r.optString("url").ifBlank { "https://www.youtube.com/watch?v=$id" }
+                            IconButton(onClick = { vm.playUrl(url, title, emptyMap()) }) {
                                 Icon(Icons.Default.PlayArrow, null)
                             }
                         }
