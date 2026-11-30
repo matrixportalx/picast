@@ -51,9 +51,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }.getOrNull() ?: "?"
 
 
-    fun setHideShorts(v: Boolean) { Library.hideShorts = v; hideShorts = v }
-    fun setCompactList(v: Boolean) { Library.compactList = v; compactList = v }
-    fun setHistoryEnabled(v: Boolean) { Library.historyEnabled = v; historyEnabled = v }
+    fun updateHideShorts(v: Boolean) { Library.hideShorts = v; hideShorts = v }
+    fun updateCompactList(v: Boolean) { Library.compactList = v; compactList = v }
+    fun updateHistoryEnabled(v: Boolean) { Library.historyEnabled = v; historyEnabled = v }
 
     /** Shorts gizleme tercihi uygulanmis liste. */
     fun visible(list: List<YouTube.Video>) = if (hideShorts) list.filterNot { it.short } else list

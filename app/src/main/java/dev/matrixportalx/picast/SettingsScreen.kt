@@ -144,15 +144,15 @@ private fun PrefSwitch(title: String, text: String, checked: Boolean, onChange: 
 private fun PreferencesSection(vm: MainViewModel) {
     var updates by remember { mutableStateOf(Library.checkUpdates) }
     Eyebrow("Görünüm")
-    PrefSwitch("Shorts'ları gizle", "Akış, arama ve kanal listelerinde kısa videoları gösterme.", vm.hideShorts) { vm.setHideShorts(it) }
-    PrefSwitch("Kompakt liste", "Büyük kartlar yerine küçük resimli satırlar; ekrana daha çok video sığar.", vm.compactList) { vm.setCompactList(it) }
+    PrefSwitch("Shorts'ları gizle", "Akış, arama ve kanal listelerinde kısa videoları gösterme.", vm.hideShorts) { vm.updateHideShorts(it) }
+    PrefSwitch("Kompakt liste", "Büyük kartlar yerine küçük resimli satırlar; ekrana daha çok video sığar.", vm.compactList) { vm.updateCompactList(it) }
 
     Spacer(Modifier.height(16.dp))
     Eyebrow("Gizlilik")
     PrefSwitch(
         "İzleme geçmişi", "Kaldığın yerden devam ve son aramalar için. Yalnızca bu telefonda tutulur.",
         vm.historyEnabled,
-    ) { vm.setHistoryEnabled(it) }
+    ) { vm.updateHistoryEnabled(it) }
     TextButton(onClick = { vm.clearHistory() }) { Text("Geçmişi ve son aramaları temizle") }
 
     Spacer(Modifier.height(16.dp))
