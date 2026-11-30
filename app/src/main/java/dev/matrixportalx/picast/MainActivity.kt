@@ -1,11 +1,22 @@
 package dev.matrixportalx.picast
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -16,17 +27,20 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Subscriptions
+import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 
 class MainActivity : ComponentActivity() {
@@ -35,8 +49,19 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         Settings.init(this)
         Subscriptions.init(this)
+        Library.init(this)
         setContent { PiCastTheme { App() } }
         handleIntent(intent)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        AppState.foreground = true
+    }
+
+    override fun onStop() {
+        AppState.foreground = false
+        super.onStop()
     }
 
     private fun handleIntent(intent: Intent?) {
@@ -60,13 +85,15 @@ object Shared {
 private enum class Tab(val label: String, val icon: ImageVector) {
     Feed("Akış", Icons.Rounded.Home),
     Search("Ara", Icons.Rounded.Search),
-    Subs("Abonelikler", Icons.Rounded.Subscriptions),
+    Library("Kitaplık", Icons.Rounded.VideoLibrary),
     Web("Web", Icons.Rounded.Public),
 }
 
 /** Sekmelerin ustune acilan ekranlar; geri tusu once bunlari kapatir. */
 private sealed interface Overlay {
     data class Channel(val url: String) : Overlay
+    data class Playlist(val url: String) : Overlay
+    data class Details(val url: String) : Overlay
     data object Remote : Overlay
     data object Settings : Overlay
 }
@@ -74,6 +101,7 @@ private sealed interface Overlay {
 @Composable
 fun App() {
     val vm: MainViewModel = viewModel()
+    val ctx = LocalContext.current
     var tab by rememberSaveable { mutableStateOf(Tab.Feed) }
     val stack = remember { mutableStateListOf<Overlay>() }
     var webStart by remember { mutableStateOf<String?>(null) }
@@ -85,6 +113,16 @@ fun App() {
         tab = Tab.Web
     }
 
+    val nav = remember(vm) {
+        Nav(
+            vm,
+            channel = { stack.add(Overlay.Channel(it)) },
+            playlist = { stack.add(Overlay.Playlist(it)) },
+            details = { stack.add(Overlay.Details(it)) },
+            openPage = { openPage(it) },
+        )
+    }
+
     // Paylasilan baglanti: YouTube / dogrudan video TV'ye, diger sayfalar tarayicida
     LaunchedEffect(Shared.pendingUrl) {
         val shared = Shared.pendingUrl ?: return@LaunchedEffect
@@ -94,41 +132,76 @@ fun App() {
         else openPage(url)
     }
 
+    // Android 13+: TV kumandasi bildirimi icin izin (ilk oynatmada bir kez sorulur)
+    val notifPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(vm.askNotifications) {
+        if (!vm.askNotifications) return@LaunchedEffect
+        vm.askNotifications = false
+        Library.notificationsAsked = true
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    // Yeni surum
+    vm.update?.let { r ->
+        AlertDialog(
+            onDismissRequest = { vm.update = null },
+            title = { Text("PiCast ${r.version} çıktı") },
+            text = {
+                Text(
+                    "Şu an ${vm.appVersion} kullanıyorsun. YouTube bir şeyi değiştirdiğinde videolar açılmaz hale " +
+                        "gelebilir; yeni sürümler bunu düzeltir.\n\n" + r.notes.take(300),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    vm.update = null
+                    runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(r.url))) }
+                }) { Text("İndir") }
+            },
+            dismissButton = { TextButton(onClick = { vm.update = null }) { Text("Sonra") } },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        )
+    }
+
     // Geri tusu: once ust ekran, sonra Akis sekmesi, en son uygulamadan cikis
     BackHandler(enabled = stack.isNotEmpty()) { stack.removeAt(stack.lastIndex) }
     BackHandler(enabled = stack.isEmpty() && tab != Tab.Feed && tab != Tab.Web) { tab = Tab.Feed }
 
-    val miniPlayer: @Composable () -> Unit = { MiniPlayer(vm) { stack.add(Overlay.Remote) } }
+    val pop: () -> Unit = { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) }
+    val miniPlayer: @Composable () -> Unit = {
+        Box(Modifier.navigationBarsPadding()) { MiniPlayer(vm) { stack.add(Overlay.Remote) } }
+    }
 
     when (val top = stack.lastOrNull()) {
-        is Overlay.Channel -> ChannelScreen(vm, top.url, onBack = { stack.removeAt(stack.lastIndex) }, bottomBar = miniPlayer)
-        Overlay.Remote -> RemoteScreen(vm, onBack = { stack.removeAt(stack.lastIndex) })
-        Overlay.Settings -> SettingsPage(vm, onBack = { stack.removeAt(stack.lastIndex) })
+        is Overlay.Channel -> ChannelScreen(nav, top.url, pop, miniPlayer)
+        is Overlay.Playlist -> PlaylistScreen(nav, top.url, pop, miniPlayer)
+        is Overlay.Details -> DetailsScreen(nav, top.url, pop, miniPlayer)
+        Overlay.Remote -> RemoteScreen(vm, pop)
+        Overlay.Settings -> SettingsPage(vm, pop)
         null -> Scaffold(
-            topBar = { TopBar(vm, tab.label, onSettings = { stack.add(Overlay.Settings) }) },
+            topBar = { TopBar(vm, tab, onSettings = { stack.add(Overlay.Settings) }) },
             bottomBar = {
                 Column {
-                    miniPlayer()
-                    NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
-                        Tab.entries.forEach { t ->
-                            NavigationBarItem(
-                                selected = tab == t,
-                                onClick = { tab = t },
-                                icon = { Icon(t.icon, null) },
-                                label = { Text(t.label) },
-                            )
-                        }
-                    }
+                    MiniPlayer(vm) { stack.add(Overlay.Remote) }
+                    BottomBar(Tab.entries.map { it.label to it.icon }, tab.ordinal) { tab = Tab.entries[it] }
                 }
             },
             snackbarHost = { SnackbarHost(vm.snackbar) },
+            containerColor = MaterialTheme.colorScheme.background,
         ) { pad ->
-            Box(Modifier.padding(pad).fillMaxSize()) {
-                val channel: (String) -> Unit = { stack.add(Overlay.Channel(it)) }
-                when (tab) {
-                    Tab.Feed -> FeedScreen(vm, channel, onImport = import, onSearch = { tab = Tab.Search })
-                    Tab.Search -> SearchScreen(vm, channel, onOpenPage = ::openPage)
-                    Tab.Subs -> SubscriptionsScreen(vm, channel, onImport = import)
+            AnimatedContent(
+                targetState = tab,
+                transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(120)) },
+                modifier = Modifier.padding(pad).fillMaxSize(),
+                label = "sekme",
+            ) { t ->
+                when (t) {
+                    Tab.Feed -> FeedScreen(nav, onImport = import, onSearch = { tab = Tab.Search })
+                    Tab.Search -> SearchScreen(nav)
+                    Tab.Library -> LibraryScreen(nav, onImport = import)
                     Tab.Web -> Box(Modifier.padding(horizontal = 8.dp)) {
                         WebScreen(
                             initialUrl = webStart,
@@ -147,26 +220,40 @@ fun App() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TopBar(vm: MainViewModel, title: String, onSettings: () -> Unit) {
+private fun TopBar(vm: MainViewModel, tab: Tab, onSettings: () -> Unit) {
     TopAppBar(
-        title = { Text(title, fontWeight = FontWeight.Bold) },
+        title = {
+            if (tab == Tab.Feed) {
+                // Marka: "Pi" notr, "Cast" mercan
+                Text(
+                    buildAnnotatedString {
+                        append("Pi")
+                        withStyle(SpanStyle(color = MaterialTheme.colorScheme.primary)) { append("Cast") }
+                    },
+                    style = MaterialTheme.typography.headlineMedium,
+                )
+            } else {
+                Text(tab.label, style = MaterialTheme.typography.headlineMedium)
+            }
+        },
         actions = {
             // TV baglanti durumu: dokununca ayarlar
+            val extra = PiCast.extra
             val (color, text) = when {
                 !vm.paired -> MaterialTheme.colorScheme.error to "Eşleştir"
-                vm.piOnline -> Color(0xFF4CD08A) to "TV"
-                else -> Color(0xFFFFB74D) to "TV yok"
+                vm.piOnline -> extra.online to "TV"
+                else -> extra.warning to "TV yok"
             }
             Row(
                 Modifier
                     .clip(CircleShape)
                     .clickable(onClick = onSettings)
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.size(8.dp).clip(CircleShape).background(color))
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(7.dp))
                 Text(text, style = MaterialTheme.typography.labelLarge)
             }
             IconButton(onClick = onSettings) { Icon(Icons.Rounded.Settings, "Ayarlar") }
@@ -181,8 +268,9 @@ private fun SettingsPage(vm: MainViewModel, onBack: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Ayarlar") },
+                title = { Text("Ayarlar", style = MaterialTheme.typography.headlineMedium) },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Geri") } },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
             )
         },
         snackbarHost = { SnackbarHost(vm.snackbar) },

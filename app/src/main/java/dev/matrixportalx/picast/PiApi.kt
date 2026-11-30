@@ -58,6 +58,11 @@ class PiApi(private val cfg: () -> PiConfig) {
     suspend fun pairFinish(code: String): Result =
         request("/api/pair/finish", JSONObject().put("code", code).put("name", Settings.name), "POST")
 
+    /**
+     * TV'de oynat (queue=false) ya da siraya ekle (queue=true; oynatici bossa hemen baslar).
+     * audio: url yalnizca goruntu, ses ayri (YouTube); audios: ek ses parcalari (dublaj);
+     * start: saniye, kaldigi yerden devam.
+     */
     suspend fun play(
         url: String,
         title: String?,
@@ -65,12 +70,14 @@ class PiApi(private val cfg: () -> PiConfig) {
         subs: org.json.JSONArray? = null,
         audio: JSONObject? = null,
         audios: org.json.JSONArray? = null,
+        start: Double? = null,
+        queue: Boolean = false,
     ): Result {
-        val b = JSONObject().put("action", "play").put("url", url)
+        val b = JSONObject().put("action", if (queue) "queue_add" else "play").put("url", url)
         if (subs != null && subs.length() > 0) b.put("subs", subs)
-        // audio: url yalnizca goruntu, ses ayri (YouTube); audios: ek ses parcalari (dublaj)
         if (audio != null) b.put("audio", audio)
         if (audios != null && audios.length() > 0) b.put("audios", audios)
+        if (start != null && start > 0) b.put("start", start)
         if (!title.isNullOrBlank()) b.put("title", title)
         if (!headers.isNullOrEmpty()) {
             val h = JSONObject()

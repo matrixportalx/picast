@@ -11,8 +11,8 @@ android {
         applicationId = "dev.matrixportalx.picast"
         minSdk = 24
         targetSdk = 35
-        versionCode = 9
-        versionName = "1.2.0"
+        versionCode = 10
+        versionName = "1.3.0"
     }
 
     signingConfigs {
@@ -65,5 +65,7 @@ dependencies {
     implementation("com.github.teamnewpipe:NewPipeExtractor:v0.27.1")
     // Video kucuk resimleri ve kanal avatarlari
     implementation("io.coil-kt:coil-compose:2.7.0")
+    // Bildirim / kilit ekrani kumandasi ve ses tuslari (MediaSession, uzaktan ses)
+    implementation("androidx.media:media:1.7.0")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
 }

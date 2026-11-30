@@ -24,8 +24,10 @@ fun SettingsScreen(vm: MainViewModel, onDone: () -> Unit) {
     var msg by remember { mutableStateOf("") }
     var ok by remember { mutableStateOf(false) }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
-        Text("Pi bağlantısı", style = MaterialTheme.typography.titleMedium)
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
+        PreferencesSection(vm)
+        Spacer(Modifier.height(24.dp))
+        Text("Pi bağlantısı", style = MaterialTheme.typography.titleLarge)
         Spacer(Modifier.height(8.dp))
         OutlinedTextField(
             value = host, onValueChange = { host = it },
@@ -124,6 +126,50 @@ fun SettingsScreen(vm: MainViewModel, onDone: () -> Unit) {
             Text(msg, color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
         }
     }
+}
+
+@Composable
+private fun PrefSwitch(title: String, text: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+/** Gorunum, gizlilik ve guncelleme tercihleri. */
+@Composable
+private fun PreferencesSection(vm: MainViewModel) {
+    var updates by remember { mutableStateOf(Library.checkUpdates) }
+    Eyebrow("Görünüm")
+    PrefSwitch("Shorts'ları gizle", "Akış, arama ve kanal listelerinde kısa videoları gösterme.", vm.hideShorts) { vm.setHideShorts(it) }
+    PrefSwitch("Kompakt liste", "Büyük kartlar yerine küçük resimli satırlar; ekrana daha çok video sığar.", vm.compactList) { vm.setCompactList(it) }
+
+    Spacer(Modifier.height(16.dp))
+    Eyebrow("Gizlilik")
+    PrefSwitch(
+        "İzleme geçmişi", "Kaldığın yerden devam ve son aramalar için. Yalnızca bu telefonda tutulur.",
+        vm.historyEnabled,
+    ) { vm.setHistoryEnabled(it) }
+    TextButton(onClick = { vm.clearHistory() }) { Text("Geçmişi ve son aramaları temizle") }
+
+    Spacer(Modifier.height(16.dp))
+    Eyebrow("Güncellemeler")
+    PrefSwitch(
+        "Yeni sürümü denetle", "Günde en fazla iki kez GitHub'a sorar; kişisel bilgi gönderilmez.", updates,
+    ) { updates = it; Library.checkUpdates = it }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Sürüm ${vm.appVersion}", style = MaterialTheme.typography.bodyMedium.merge(Tabular),
+            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+        OutlinedButton(onClick = { vm.checkUpdates(force = true) }) { Text("Şimdi denetle") }
+    }
+    Text(
+        "Yazı tipleri: Bricolage Grotesque ve Manrope (SIL Open Font License). PiCast GPLv3; YouTube desteği NewPipeExtractor ile.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline,
+        modifier = Modifier.padding(top = 8.dp),
+    )
 }
 
 @Composable

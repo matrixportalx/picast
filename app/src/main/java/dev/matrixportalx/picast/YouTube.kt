@@ -12,6 +12,9 @@ import org.schabi.newpipe.extractor.channel.tabs.ChannelTabInfo
 import org.schabi.newpipe.extractor.channel.tabs.ChannelTabs
 import org.schabi.newpipe.extractor.feed.FeedInfo
 import org.schabi.newpipe.extractor.kiosk.KioskInfo
+import org.schabi.newpipe.extractor.channel.ChannelInfoItem
+import org.schabi.newpipe.extractor.playlist.PlaylistInfo
+import org.schabi.newpipe.extractor.playlist.PlaylistInfoItem
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.downloader.Downloader
@@ -98,7 +101,12 @@ object YouTube {
         val ago: String?,
         val uploadedAt: Long?,      // epoch ms; akis siralamasi icin
         val live: Boolean,
+        val short: Boolean = false,
     )
+
+    /** Arama sonucundaki kanal / oynatma listesi. */
+    data class ChannelItem(val url: String, val name: String, val avatar: String?, val subscribers: Long, val videos: Long)
+    data class PlaylistItem(val url: String, val name: String, val thumb: String?, val uploader: String, val count: Long)
 
     data class Channel(
         val url: String,
@@ -111,18 +119,25 @@ object YouTube {
     /** Devami olan liste ("daha fazla yukle"). */
     class Pager internal constructor(
         private var next: Page?,
-        private val more: (Page) -> ListExtractor.InfoItemsPage<InfoItem>,
+        private val more: (Page) -> ListExtractor.InfoItemsPage<out InfoItem>,
     ) {
         val hasMore: Boolean get() = next != null
-        fun loadMore(): List<Video> {
-            val p = next ?: return emptyList()
+        /** Siradaki sayfa: videolar, kanallar, listeler (arama filtresine gore biri dolu). */
+        fun loadMorePage(): Listing {
+            val p = next ?: return Listing(emptyList(), null)
             val page = more(p)
             next = page.nextPage?.takeIf { page.hasNextPage() }
-            return toVideos(page.items)
+            return Listing(toVideos(page.items), null, toChannels(page.items), toPlaylists(page.items))
         }
+        fun loadMore(): List<Video> = loadMorePage().items
     }
 
-    data class Listing(val items: List<Video>, val pager: Pager?)
+    data class Listing(
+        val items: List<Video>,
+        val pager: Pager?,
+        val channels: List<ChannelItem> = emptyList(),
+        val playlists: List<PlaylistItem> = emptyList(),
+    )
 
     /** Kucuk resimlerden listeye uygun boyuttakini secer (cok buyuk olani indirme). */
     private fun pickImage(images: List<Image>?, want: Int = 360): String? {
@@ -130,6 +145,14 @@ object YouTube {
         val known = images.filter { it.height > 0 }
         if (known.isEmpty()) return images.first().url
         return (known.filter { it.height >= want }.minByOrNull { it.height } ?: known.maxByOrNull { it.height })?.url
+    }
+
+    private fun toChannels(items: List<InfoItem>) = items.filterIsInstance<ChannelInfoItem>().map {
+        ChannelItem(it.url, it.name.orEmpty(), pickImage(it.thumbnails, 88), it.subscriberCount, it.streamCount)
+    }
+
+    private fun toPlaylists(items: List<InfoItem>) = items.filterIsInstance<PlaylistInfoItem>().map {
+        PlaylistItem(it.url, it.name.orEmpty(), pickImage(it.thumbnails), it.uploaderName.orEmpty(), it.streamCount)
     }
 
     private fun toVideos(items: List<InfoItem>): List<Video> = items.filterIsInstance<StreamInfoItem>().map { s ->
@@ -145,6 +168,8 @@ object YouTube {
             ago = s.textualUploadDate?.takeIf { it.isNotBlank() && !it.first().isDigit() } ?: at?.let { agoText(it) },
             uploadedAt = at,
             live = s.streamType == StreamType.LIVE_STREAM || s.streamType == StreamType.AUDIO_LIVE_STREAM,
+            // RSS akisinda isaret yok ama Shorts baglantisi /shorts/ ile gelir
+            short = runCatching { s.isShortFormContent }.getOrDefault(false) || s.url.contains("/shorts/"),
         )
     }
 
@@ -162,12 +187,93 @@ object YouTube {
         }
     }
 
-    fun search(q: String): Listing {
+    /** Arama filtreleri: (NewPipe icerik filtresi, ekranda gorunen ad) */
+    val SEARCH_FILTERS = listOf(
+        YoutubeSearchQueryHandlerFactory.VIDEOS to "Videolar",
+        YoutubeSearchQueryHandlerFactory.CHANNELS to "Kanallar",
+        YoutubeSearchQueryHandlerFactory.PLAYLISTS to "Oynatma listeleri",
+    )
+
+    fun search(q: String, filter: String = YoutubeSearchQueryHandlerFactory.VIDEOS): Listing {
         init()
         val yt = ServiceList.YouTube
-        val handler = yt.searchQHFactory.fromQuery(q, listOf(YoutubeSearchQueryHandlerFactory.VIDEOS), "")
+        val handler = yt.searchQHFactory.fromQuery(q, listOf(filter), "")
         val info = SearchInfo.getInfo(yt, handler)
-        return Listing(toVideos(info.relatedItems), Pager(info.nextPage) { SearchInfo.getMoreItems(yt, handler, it) })
+        val items = info.relatedItems
+        return Listing(
+            toVideos(items), Pager(info.nextPage) { SearchInfo.getMoreItems(yt, handler, it) },
+            toChannels(items), toPlaylists(items),
+        )
+    }
+
+    /** Yazarken arama onerileri. */
+    fun suggestions(q: String): List<String> {
+        init()
+        return ServiceList.YouTube.suggestionExtractor.suggestionList(q).take(8)
+    }
+
+    data class PlaylistHeader(val url: String, val name: String, val uploader: String, val thumb: String?, val count: Long)
+
+    fun playlist(url: String): Pair<PlaylistHeader, Listing> {
+        init()
+        val yt = ServiceList.YouTube
+        val info = PlaylistInfo.getInfo(yt, url)
+        val head = PlaylistHeader(info.url, info.name.orEmpty(), info.uploaderName.orEmpty(), pickImage(info.thumbnails), info.streamCount)
+        return head to Listing(toVideos(info.relatedItems), Pager(info.nextPage) { PlaylistInfo.getMoreItems(yt, info.url, it) })
+    }
+
+    // ---------------------------------------------------------------- video ayrintisi
+
+    /** Ayni videonun bilgisini ayrinti sayfasi ve oynatma icin iki kez cekmemek icin (10 dk). */
+    private val infoCache = object : LinkedHashMap<String, Pair<Long, StreamInfo>>(16, 0.75f, true) {
+        override fun removeEldestEntry(e: MutableMap.MutableEntry<String, Pair<Long, StreamInfo>>) = size > 20
+    }
+
+    private fun streamInfo(url: String): StreamInfo {
+        init()
+        val id = runCatching { ServiceList.YouTube.streamLHFactory.getId(url) }.getOrDefault(url)
+        synchronized(infoCache) {
+            infoCache[id]?.let { (t, info) -> if (System.currentTimeMillis() - t < 10 * 60_000) return info }
+        }
+        val info = StreamInfo.getInfo(ServiceList.YouTube, url)
+        synchronized(infoCache) { infoCache[id] = System.currentTimeMillis() to info }
+        return info
+    }
+
+    data class Details(
+        val video: Video,
+        val channelAvatar: String?,
+        val subscribers: Long,
+        val likes: Long,
+        val description: String,
+        val related: List<Video>,
+    )
+
+    fun details(url: String): Details {
+        val info = streamInfo(url)
+        val at = runCatching { info.uploadDate?.instant?.toEpochMilli() }.getOrNull()
+        val v = Video(
+            url = info.url, title = info.name.orEmpty(), channel = info.uploaderName.orEmpty(),
+            channelUrl = info.uploaderUrl, thumb = pickImage(info.thumbnails, 720), durationSec = info.duration,
+            views = info.viewCount, ago = info.textualUploadDate?.takeIf { it.isNotBlank() && !it.first().isDigit() }
+                ?: at?.let { agoText(it) },
+            uploadedAt = at,
+            live = info.streamType == StreamType.LIVE_STREAM || info.streamType == StreamType.AUDIO_LIVE_STREAM,
+        )
+        // Aciklama HTML olabilir; duz metne cevir
+        val desc = runCatching { org.jsoup.Jsoup.parse(info.description.content).wholeText() }
+            .getOrDefault(info.description?.content.orEmpty()).trim()
+        return Details(
+            v, pickImage(info.uploaderAvatars, 88), info.uploaderSubscriberCount, info.likeCount, desc,
+            toVideos(info.relatedItems),
+        )
+    }
+
+    /** Yalnizca kanal bilgisi (avatar vb.); videolari cekmez. */
+    fun channelHeader(url: String): Channel {
+        init()
+        val info = ChannelInfo.getInfo(ServiceList.YouTube, url)
+        return Channel(info.url, info.name.orEmpty(), pickImage(info.avatars, 176), pickImage(info.banners, 300), info.subscriberCount)
     }
 
     /** Kanal bilgisi ve "Videolar" sekmesi. */
@@ -187,8 +293,44 @@ object YouTube {
     /** Kanalin son videolari (YouTube RSS; hizli ve hafif, abonelik akisi icin). */
     fun feed(channelUrl: String): List<Video> {
         init()
-        return toVideos(FeedInfo.getInfo(ServiceList.YouTube, channelUrl).relatedItems)
+        val yt = ServiceList.YouTube
+        val url = if (channelUrl.contains("/channel/UC")) channelUrl
+        else canonicalChannel.getOrPut(channelUrl) { ChannelInfo.getInfo(yt, channelUrl).url }  // /@isim RSS'te 404
+        val id = url.substringAfter("/channel/").substringBefore('/').substringBefore('?')
+        // RSS'i kendimiz okuyoruz: NewPipe'in FeedInfo'su /shorts/ baglantisini watch?v= yapip Shorts isaretini kaybediyor
+        val xml = http.newCall(
+            okhttp3.Request.Builder().url("https://www.youtube.com/feeds/videos.xml?channel_id=$id").header("User-Agent", UA).build(),
+        ).execute().use { r ->
+            if (!r.isSuccessful) throw java.io.IOException("Akış alınamadı: HTTP ${r.code}")
+            r.body?.string().orEmpty()
+        }
+        return parseFeed(xml)
     }
+
+    /** YouTube kanal RSS'i (Atom) -> videolar. Saf fonksiyon; test edilebilir. */
+    fun parseFeed(xml: String): List<Video> {
+        val doc = org.jsoup.Jsoup.parse(xml, "", org.jsoup.parser.Parser.xmlParser())
+        return doc.select("entry").mapNotNull { e ->
+            val vid = e.selectFirst("yt|videoId")?.text()?.trim() ?: return@mapNotNull null
+            val link = e.selectFirst("link[rel=alternate]")?.attr("href").orEmpty()
+            val at = runCatching { java.time.Instant.parse(e.selectFirst("published")?.text()?.trim()).toEpochMilli() }.getOrNull()
+            Video(
+                url = "https://www.youtube.com/watch?v=$vid",
+                title = e.selectFirst("title")?.text().orEmpty(),
+                channel = e.selectFirst("author > name")?.text().orEmpty(),
+                channelUrl = e.selectFirst("author > uri")?.text()?.trim()?.ifBlank { null },
+                thumb = "https://i.ytimg.com/vi/$vid/mqdefault.jpg",
+                durationSec = -1,                       // RSS sure vermiyor
+                views = e.selectFirst("media|statistics")?.attr("views")?.toLongOrNull() ?: -1,
+                ago = at?.let { agoText(it) },
+                uploadedAt = at,
+                live = false,
+                short = link.contains("/shorts/"),
+            )
+        }
+    }
+
+    private val canonicalChannel = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     /**
      * YouTube'un kesfet listeleri. 2026-11'de (v0.27.1) yalnizca bu ikisi icerik donduruyor;
@@ -226,8 +368,7 @@ object YouTube {
      * Ag islemi yapar: IO thread'inde cagir.
      */
     fun resolve(url: String): Play? {
-        init()
-        val info = StreamInfo.getInfo(ServiceList.YouTube, url)
+        val info = streamInfo(url)
         if (info.streamType == StreamType.LIVE_STREAM || info.streamType == StreamType.AUDIO_LIVE_STREAM) {
             // Canli yayin: HLS ana listesi olduğu gibi gonderilir; mpv H.264 kalitelerden
             // 720p'yi secer (prefer-h264.lua), ses/goruntu uyumunu kendisi saglar (~10 sn).

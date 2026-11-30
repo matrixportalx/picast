@@ -10,6 +10,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
@@ -19,6 +20,11 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+
+/** Uygulama on planda mi? (Android arka plandan on plan servisi baslatmaya izin vermez.) */
+object AppState {
+    @Volatile var foreground = false
+}
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     val snackbar = SnackbarHostState()
@@ -31,12 +37,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var status by mutableStateOf<JSONObject?>(null); private set
     /** TV'ye gonderilen ama henuz baslamayan videonun basligi (mini oynaticida "hazirlaniyor"). */
     var pending by mutableStateOf<String?>(null); private set
+    /** Bildirim izni istenmeli mi (Android 13+, ilk oynatmada bir kez). */
+    var askNotifications by mutableStateOf(false)
 
-    init {
-        Subscriptions.init(app)
-        refreshLoop()
-        viewModelScope.launch { AdBlocker.load(appContext) }   // indirilmis engelleme listesi
-    }
+    // ------------------------------------------------------------ tercihler (Ayarlar'dan degisir)
+    var hideShorts by mutableStateOf(false); private set
+    var compactList by mutableStateOf(false); private set
+    var historyEnabled by mutableStateOf(true); private set
+    var update by mutableStateOf<Updates.Release?>(null)
+
+    val appVersion: String = runCatching {
+        app.packageManager.getPackageInfo(app.packageName, 0).versionName
+    }.getOrNull() ?: "?"
+
+
+    fun setHideShorts(v: Boolean) { Library.hideShorts = v; hideShorts = v }
+    fun setCompactList(v: Boolean) { Library.compactList = v; compactList = v }
+    fun setHistoryEnabled(v: Boolean) { Library.historyEnabled = v; historyEnabled = v }
+
+    /** Shorts gizleme tercihi uygulanmis liste. */
+    fun visible(list: List<YouTube.Video>) = if (hideShorts) list.filterNot { it.short } else list
 
     /** Ayarlar ekrani eslestirme/kaydetme sonrasi cagirir. */
     fun refreshPaired() {
@@ -49,15 +69,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (paired) {
                     val r = api.status()
                     piOnline = r.ok
-                    if (r.ok) status = r.data
+                    if (r.ok) {
+                        status = r.data
+                        if (isPlaying && AppState.foreground) TvService.start(appContext)
+                    }
                 } else piOnline = false
-                delay(if (pending != null) 1000 else 2000)
+                delay(if (!AppState.foreground) 10_000 else if (pending != null) 1000 else 2000)
             }
         }
     }
 
     val isPlaying: Boolean
         get() = status?.let { it.optBoolean("running") && !it.optBoolean("idle") } == true
+
+    val queueTitles: List<String>
+        get() {
+            val a = status?.optJSONArray("queue") ?: return emptyList()
+            return (0 until a.length()).map { a.optJSONObject(it)?.optString("title").orEmpty() }
+        }
 
     fun toast(msg: String) {
         viewModelScope.launch { snackbar.showSnackbar(msg) }
@@ -69,7 +98,52 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ------------------------------------------------------------ oynatma
-    fun playVideo(v: YouTube.Video) = playUrl(v.url, v.title, emptyMap())
+    /**
+     * YouTube videosunu TV'de oynatir ya da siraya ekler. Yarida kalmissa kaldigi yerden baslar
+     * (resume=false: bastan).
+     */
+    fun playVideo(v: YouTube.Video, queue: Boolean = false, resume: Boolean = true) {
+        if (!checkPaired()) return
+        val start = if (!queue && resume) Library.historyFor(v.url)?.takeIf { it.resumable }?.let { it.pos - 3 } else null
+        viewModelScope.launch {
+            if (!queue) pending = v.title
+            try {
+                val ok = sendYouTube(v.url, v.title, start, queue)
+                if (ok) {
+                    NowPlaying.byTitle[v.title] = v
+                    if (!queue) {
+                        NowPlaying.video = v
+                        Library.touch(v)
+                        history = Library.history()
+                        afterPlay()
+                    }
+                    if (queue) toast("Sıraya eklendi: ${v.title.take(40)}")
+                    else if (start != null) toast("Kaldığın yerden: ${clock(start)}")
+                }
+            } finally {
+                if (!queue) pending = null
+            }
+        }
+    }
+
+    /** Listenin ilkini oynatir, kalanini (en fazla 50) arka planda cozup siraya ekler. */
+    fun playAll(list: List<YouTube.Video>) {
+        val items = visible(list).filterNot { it.live }.take(50)
+        if (items.isEmpty() || !checkPaired()) return
+        playVideo(items.first(), resume = false)
+        if (items.size == 1) return
+        viewModelScope.launch {
+            delay(1500)
+            var n = 0
+            for (v in items.drop(1)) {
+                if (sendYouTube(v.url, v.title, null, queue = true)) {
+                    NowPlaying.byTitle[v.title] = v
+                    n++
+                }
+            }
+            toast("$n video sıraya eklendi")
+        }
+    }
 
     fun playUrl(
         url: String,
@@ -78,25 +152,37 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         kind: String = "",
         subs: List<FoundSub> = emptyList(),
     ) {
-        if (!Settings.isPaired()) {
-            toast("Önce TV ile eşleştir (⚙ Ayarlar)")
-            return
-        }
+        if (!checkPaired()) return
         viewModelScope.launch {
             pending = title?.ifBlank { null } ?: "Video"
             try {
-                if (YouTube.isYouTube(url) && subs.isEmpty() && playYouTubeHere(url, title)) return@launch
+                if (YouTube.isYouTube(url) && subs.isEmpty()) {
+                    if (sendYouTube(url, title, null, false)) afterPlay()
+                    return@launch
+                }
                 val h = headers.filterValues { it.isNotBlank() }
                 val r = api.play(url, title, h, VideoSniffer.subsJson(subs))
                 val extra = buildList {
                     if (kind.isNotBlank()) add(kind)
                     if (subs.isNotEmpty()) add("${subs.size} altyazı")
                 }.joinToString(", ")
+                if (r.ok) afterPlay()
                 toast(if (r.ok) "TV'ye gönderildi${if (extra.isNotBlank()) " ($extra)" else ""}" else "✗ ${r.error}")
             } finally {
                 pending = null
             }
         }
+    }
+
+    private fun checkPaired(): Boolean {
+        if (Settings.isPaired()) return true
+        toast("Önce TV ile eşleştir (⚙ Ayarlar)")
+        return false
+    }
+
+    private fun afterPlay() {
+        if (AppState.foreground) TvService.start(appContext)
+        if (android.os.Build.VERSION.SDK_INT >= 33 && !Library.notificationsAsked) askNotifications = true
     }
 
     /** Telefon ev Wi-Fi'sinde mi? YouTube adresleri isteyen IP'ye bagli; mobil veride Pi acamaz. */
@@ -108,21 +194,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * YouTube videosunu telefonda cozup Pi'ye hazir adreslerle gonderir.
-     * false: telefonda cozulemedi (mobil veri, canli yayin, hata) -> cagiran Pi'nin yt-dlp'sine birakir.
+     * YouTube videosunu telefonda cozup Pi'ye hazir adreslerle gonderir; olmazsa (mobil veri,
+     * hata) sayfa adresini gonderir, Pi kendi yt-dlp'siyle cozer (yavas).
      */
-    private suspend fun playYouTubeHere(url: String, title: String?): Boolean {
-        if (!onWifi()) return false
-        val p = withContext(Dispatchers.IO) { runCatching { YouTube.resolve(url) }.getOrNull() } ?: return false
-        val dubs = JSONArray().apply { p.dubs.forEach { put(YouTube.audioJson(it)) } }
-        val name = title?.ifBlank { null } ?: p.title
-        val r = if (p.audio == null) api.play(p.video, name, emptyMap())       // canli yayin (HLS)
-        else api.play(
-            p.video, name, mapOf("user_agent" to p.userAgent),
-            YouTube.subsJson(p.subs), YouTube.audioJson(p.audio), dubs,
-        )
-        if (!r.ok) toast("✗ ${r.error}")
-        else if (p.dubs.isNotEmpty()) toast("Türkçe dublaj var: Kumanda → Ses")
+    private suspend fun sendYouTube(url: String, title: String?, start: Double?, queue: Boolean): Boolean {
+        val p = if (onWifi()) withContext(Dispatchers.IO) { runCatching { YouTube.resolve(url) }.getOrNull() } else null
+        val name = title?.ifBlank { null } ?: p?.title
+        val r = when {
+            p == null -> api.play(url, name, emptyMap(), start = start, queue = queue)
+            p.audio == null -> api.play(p.video, name, emptyMap(), start = start, queue = queue)   // canli (HLS)
+            else -> api.play(
+                p.video, name, mapOf("user_agent" to p.userAgent), YouTube.subsJson(p.subs),
+                YouTube.audioJson(p.audio), JSONArray().apply { p.dubs.forEach { put(YouTube.audioJson(it)) } },
+                start, queue,
+            )
+        }
+        if (!r.ok) {
+            toast("✗ ${r.error}")
+            return false
+        }
+        if (!queue && p != null && p.dubs.isNotEmpty()) toast("Türkçe dublaj var: Kumanda → Ses")
         return true
     }
 
@@ -140,27 +231,64 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun seekTo(pos: Double) = action("seek_to", JSONObject().put("pos", pos))
     fun setVolume(v: Double) = action("volume_set", JSONObject().put("value", v))
     fun stop() = action("stop")
+    fun next() = action("next")
     fun selectTrack(type: String, id: Any) = action("track", JSONObject().put("type", type).put("id", id))
+    fun removeFromQueue(i: Int) = action("queue_remove", JSONObject().put("index", i))
+    fun clearQueue() = action("queue_clear")
 
     // ------------------------------------------------------------ arama
     var query by mutableStateOf("")
+    var searchFilter by mutableStateOf(YouTube.SEARCH_FILTERS.first().first); private set
     var searchItems by mutableStateOf<List<YouTube.Video>>(emptyList()); private set
+    var searchChannels by mutableStateOf<List<YouTube.ChannelItem>>(emptyList()); private set
+    var searchPlaylists by mutableStateOf<List<YouTube.PlaylistItem>>(emptyList()); private set
     var searchLoading by mutableStateOf(false); private set
     var searchHasMore by mutableStateOf(false); private set
+    var searched by mutableStateOf(false); private set
+    var suggestions by mutableStateOf<List<String>>(emptyList()); private set
+    var recentSearches by mutableStateOf<List<String>>(emptyList()); private set
     private var searchPager: YouTube.Pager? = null
+    private var suggestJob: Job? = null
+
+    /** Yazarken oneriler (250 ms bekleyerek; her harfte istek atmaz). */
+    fun onQueryChange(q: String) {
+        query = q
+        suggestJob?.cancel()
+        if (q.isBlank() || q.startsWith("http")) {
+            suggestions = emptyList()
+            return
+        }
+        suggestJob = viewModelScope.launch {
+            delay(250)
+            suggestions = withContext(Dispatchers.IO) { runCatching { YouTube.suggestions(q) }.getOrDefault(emptyList()) }
+        }
+    }
+
+    fun setFilter(f: String) {
+        searchFilter = f
+        if (searched) search()
+    }
 
     fun search(q: String = query) {
         val text = q.trim()
         if (text.isBlank()) return
+        query = text
+        suggestJob?.cancel()
+        suggestions = emptyList()
+        Library.addSearch(text)
+        recentSearches = Library.recentSearches()
         viewModelScope.launch {
             searchLoading = true
-            val r = withContext(Dispatchers.IO) { runCatching { YouTube.search(text) } }
-            r.onSuccess {
-                searchItems = it.items
-                searchPager = it.pager
-                searchHasMore = it.pager?.hasMore == true
-                if (it.items.isEmpty()) toast("Sonuç yok")
-            }.onFailure { toast("✗ Arama yapılamadı: ${it.message}") }
+            searched = true
+            val f = searchFilter
+            withContext(Dispatchers.IO) { runCatching { YouTube.search(text, f) } }
+                .onSuccess {
+                    searchItems = it.items
+                    searchChannels = it.channels
+                    searchPlaylists = it.playlists
+                    searchPager = it.pager
+                    searchHasMore = it.pager?.hasMore == true
+                }.onFailure { toast("✗ Arama yapılamadı: ${it.message}") }
             searchLoading = false
         }
     }
@@ -170,16 +298,43 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (searchLoading || !p.hasMore) return
         viewModelScope.launch {
             searchLoading = true
-            withContext(Dispatchers.IO) { runCatching { p.loadMore() } }.onSuccess { more ->
-                searchItems = (searchItems + more).distinctBy { it.url }
+            withContext(Dispatchers.IO) { runCatching { p.loadMorePage() } }.onSuccess { m ->
+                searchItems = (searchItems + m.items).distinctBy { it.url }
+                searchChannels = (searchChannels + m.channels).distinctBy { it.url }
+                searchPlaylists = (searchPlaylists + m.playlists).distinctBy { it.url }
             }
             searchHasMore = p.hasMore
             searchLoading = false
         }
     }
 
+    fun forgetSearch(q: String) {
+        Library.removeSearch(q)
+        recentSearches = Library.recentSearches()
+    }
+
+    // ------------------------------------------------------------ gecmis
+    var history by mutableStateOf<List<HistoryEntry>>(emptyList()); private set
+
+    fun refreshHistory() {
+        history = Library.history()
+    }
+
+    fun removeHistory(url: String) {
+        Library.removeHistory(url)
+        refreshHistory()
+    }
+
+    fun clearHistory() {
+        Library.clearHistory()
+        Library.clearSearches()
+        refreshHistory()
+        recentSearches = emptyList()
+        toast("Geçmiş temizlendi")
+    }
+
     // ------------------------------------------------------------ abonelikler ve akis
-    var subs by mutableStateOf(Subscriptions.all()); private set
+    var subs by mutableStateOf<List<Sub>>(emptyList()); private set
     var feedItems by mutableStateOf<List<YouTube.Video>>(emptyList()); private set
     var feedLoading by mutableStateOf(false); private set
     private var feedLoadedAt = 0L
@@ -213,6 +368,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         subs = Subscriptions.all()
         toast("$n yeni abonelik eklendi (toplam ${subs.size})")
         refreshFeed(force = true)
+        viewModelScope.launch { fillAvatars() }
+    }
+
+    /** Ice aktarilan aboneliklerde kanal resmi yok; arka planda yavasca tamamlar. */
+    private suspend fun fillAvatars() {
+        val missing = Subscriptions.all().filter { it.avatar == null }.take(40)
+        for (s in missing) {
+            val ch = withContext(Dispatchers.IO) { runCatching { YouTube.channelHeader(s.url) }.getOrNull() } ?: continue
+            if (ch.avatar != null) Subscriptions.add(s.copy(avatar = ch.avatar, name = s.name.ifBlank { ch.name }))
+            delay(300)
+        }
+        if (missing.isNotEmpty()) subs = Subscriptions.all()
     }
 
     fun selectFeedSource(id: String?) {
@@ -237,7 +404,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     async { gate.withPermit { runCatching { YouTube.feed(s.url) }.getOrDefault(emptyList()) } }
                 }.awaitAll().flatten()
             }
-            feedItems = all.distinctBy { it.url }.sortedByDescending { it.uploadedAt ?: 0L }.take(200)
+            feedItems = all.distinctBy { it.url }.sortedByDescending { it.uploadedAt ?: 0L }.take(300)
             feedLoadedAt = System.currentTimeMillis()
             if (all.isEmpty()) toast("✗ Akış alınamadı (internet bağlantısı?)")
             feedLoading = false
@@ -255,9 +422,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    // ------------------------------------------------------------ kanal sayfasi
-    inner class ChannelPage(val url: String) {
-        var channel by mutableStateOf<YouTube.Channel?>(null); private set
+    // ------------------------------------------------------------ guncelleme
+    fun checkUpdates(force: Boolean) {
+        if (!force && (!Library.checkUpdates || System.currentTimeMillis() - Library.lastUpdateCheck < 12 * 3600_000L)) return
+        viewModelScope.launch {
+            val r = withContext(Dispatchers.IO) { runCatching { Updates.check(appVersion) } }
+            Library.lastUpdateCheck = System.currentTimeMillis()
+            r.onSuccess {
+                update = it
+                if (it == null && force) toast("PiCast güncel ($appVersion)")
+            }.onFailure { if (force) toast("✗ Denetlenemedi: ${it.message}") }
+        }
+    }
+
+    // ------------------------------------------------------------ sayfalar (kanal, liste, ayrinti)
+    /** Sayfali liste: ilk yukleme + "daha fazla". */
+    abstract inner class PagedPage<H>(private val load: () -> Pair<H, YouTube.Listing>) {
+        var header by mutableStateOf<H?>(null); private set
         var items by mutableStateOf<List<YouTube.Video>>(emptyList()); private set
         var loading by mutableStateOf(true); private set
         var hasMore by mutableStateOf(false); private set
@@ -266,14 +447,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
         init {
             viewModelScope.launch {
-                withContext(Dispatchers.IO) { runCatching { YouTube.channel(url) } }
-                    .onSuccess { (ch, list) ->
-                        channel = ch
+                withContext(Dispatchers.IO) { runCatching { load() } }
+                    .onSuccess { (h, list) ->
+                        header = h
                         items = list.items
                         pager = list.pager
                         hasMore = list.pager?.hasMore == true
                     }
-                    .onFailure { error = it.message ?: "Kanal açılamadı" }
+                    .onFailure { error = it.message ?: "Açılamadı" }
                 loading = false
             }
         }
@@ -291,6 +472,40 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private val channelCache = mutableMapOf<String, ChannelPage>()
-    fun channelPage(url: String): ChannelPage = channelCache.getOrPut(url) { ChannelPage(url) }
+    inner class ChannelPage(url: String) : PagedPage<YouTube.Channel>({ YouTube.channel(url) })
+    inner class PlaylistPage(url: String) : PagedPage<YouTube.PlaylistHeader>({ YouTube.playlist(url) })
+
+    inner class DetailsPage(val url: String) {
+        var details by mutableStateOf<YouTube.Details?>(null); private set
+        var error by mutableStateOf<String?>(null); private set
+
+        init {
+            viewModelScope.launch {
+                withContext(Dispatchers.IO) { runCatching { YouTube.details(url) } }
+                    .onSuccess { details = it }
+                    .onFailure { error = it.message ?: "Video açılamadı" }
+            }
+        }
+    }
+
+    private val pages = mutableMapOf<String, Any>()
+    fun channelPage(url: String) = pages.getOrPut("c:$url") { ChannelPage(url) } as ChannelPage
+    fun playlistPage(url: String) = pages.getOrPut("p:$url") { PlaylistPage(url) } as PlaylistPage
+    fun detailsPage(url: String) = pages.getOrPut("d:$url") { DetailsPage(url) } as DetailsPage
+
+    // Tum durumlar tanimlandiktan SONRA (Kotlin ozellikleri sirayla kurar)
+    init {
+        Subscriptions.init(app)
+        Library.init(app)
+        hideShorts = Library.hideShorts
+        compactList = Library.compactList
+        historyEnabled = Library.historyEnabled
+        subs = Subscriptions.all()
+        history = Library.history()
+        recentSearches = Library.recentSearches()
+        refreshLoop()
+        viewModelScope.launch { AdBlocker.load(appContext) }   // indirilmis engelleme listesi
+        viewModelScope.launch { delay(3000); checkUpdates(force = false) }
+        viewModelScope.launch { delay(5000); fillAvatars() }
+    }
 }
