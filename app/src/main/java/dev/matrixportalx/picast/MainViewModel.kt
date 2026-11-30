@@ -115,8 +115,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (!onWifi()) return false
         val p = withContext(Dispatchers.IO) { runCatching { YouTube.resolve(url) }.getOrNull() } ?: return false
         val dubs = JSONArray().apply { p.dubs.forEach { put(YouTube.audioJson(it)) } }
-        val r = api.play(
-            p.video, title?.ifBlank { null } ?: p.title, mapOf("user_agent" to p.userAgent),
+        val name = title?.ifBlank { null } ?: p.title
+        val r = if (p.audio == null) api.play(p.video, name, emptyMap())       // canli yayin (HLS)
+        else api.play(
+            p.video, name, mapOf("user_agent" to p.userAgent),
             YouTube.subsJson(p.subs), YouTube.audioJson(p.audio), dubs,
         )
         if (!r.ok) toast("✗ ${r.error}")

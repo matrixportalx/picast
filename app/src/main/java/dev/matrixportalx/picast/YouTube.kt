@@ -212,7 +212,7 @@ object YouTube {
     data class Play(
         val title: String,
         val video: String,
-        val audio: Track,
+        val audio: Track?,          // null: video adresi sesi de iceriyor (canli yayin HLS)
         val dubs: List<Track>,
         val subs: List<Sub>,
         val userAgent: String,
@@ -228,6 +228,14 @@ object YouTube {
     fun resolve(url: String): Play? {
         init()
         val info = StreamInfo.getInfo(ServiceList.YouTube, url)
+        if (info.streamType == StreamType.LIVE_STREAM || info.streamType == StreamType.AUDIO_LIVE_STREAM) {
+            // Canli yayin: HLS ana listesi olduğu gibi gonderilir; mpv H.264 kalitelerden
+            // 720p'yi secer (prefer-h264.lua), ses/goruntu uyumunu kendisi saglar (~10 sn).
+            // Video ve ses listelerini ayri ayri EDL ile birlestirmek 4 sn'de aciliyor ama
+            // ~1.5 sn dudak kaymasi yapiyor (2026-11-30 Pi testi).
+            val hls = info.hlsUrl?.takeIf { it.isNotBlank() } ?: return null
+            return Play(info.name.orEmpty(), hls, null, emptyList(), emptyList(), UA)
+        }
         if (info.streamType != StreamType.VIDEO_STREAM && info.streamType != StreamType.POST_LIVE_STREAM) return null
 
         // Pi 3 donanimi yalnizca H.264 cozer: avc1, en fazla 720p/30fps
