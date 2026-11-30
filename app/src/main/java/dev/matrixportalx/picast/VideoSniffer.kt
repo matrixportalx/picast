@@ -1,4 +1,4 @@
-package dev.oncu.picast
+package dev.matrixportalx.picast
 
 import android.graphics.Bitmap
 import android.os.Handler

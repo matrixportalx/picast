@@ -4,11 +4,11 @@ plugins {
 }
 
 android {
-    namespace = "dev.oncu.picast"
+    namespace = "dev.matrixportalx.picast"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "dev.oncu.picast"
+        applicationId = "dev.matrixportalx.picast"
         minSdk = 24
         targetSdk = 35
         versionCode = 7

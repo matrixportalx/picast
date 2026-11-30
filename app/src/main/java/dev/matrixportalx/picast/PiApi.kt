@@ -1,4 +1,4 @@
-package dev.oncu.picast
+package dev.matrixportalx.picast
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext

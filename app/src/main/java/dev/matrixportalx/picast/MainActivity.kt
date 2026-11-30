@@ -1,4 +1,4 @@
-package dev.oncu.picast
+package dev.matrixportalx.picast
 
 import android.content.Intent
 import android.os.Bundle

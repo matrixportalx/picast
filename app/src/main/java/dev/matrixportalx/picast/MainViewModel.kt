@@ -1,4 +1,4 @@
-package dev.oncu.picast
+package dev.matrixportalx.picast
 
 import android.app.Application
 import androidx.compose.material3.SnackbarHostState

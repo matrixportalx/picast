@@ -1,4 +1,4 @@
-package dev.oncu.picast
+package dev.matrixportalx.picast
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
