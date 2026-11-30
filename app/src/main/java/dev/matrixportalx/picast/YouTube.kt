@@ -313,7 +313,11 @@ object YouTube {
         return doc.select("entry").mapNotNull { e ->
             val vid = e.selectFirst("yt|videoId")?.text()?.trim() ?: return@mapNotNull null
             val link = e.selectFirst("link[rel=alternate]")?.attr("href").orEmpty()
-            val at = runCatching { java.time.Instant.parse(e.selectFirst("published")?.text()?.trim()).toEpochMilli() }.getOrNull()
+            // "2026-11-29T12:00:00+00:00": Instant.parse Android'de (Java 8 desugaring) saat dilimi ekini
+            // okuyamiyor -> tarih null, akis siralanamiyordu. OffsetDateTime her yerde okur.
+            val at = runCatching {
+                java.time.OffsetDateTime.parse(e.selectFirst("published")?.text()?.trim()).toInstant().toEpochMilli()
+            }.getOrNull()
             Video(
                 url = "https://www.youtube.com/watch?v=$vid",
                 title = e.selectFirst("title")?.text().orEmpty(),
