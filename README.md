@@ -51,4 +51,9 @@ Raspberry Pi 3B+ üzerindeki [pi-panel](https://github.com/matrixportalx/pi-pane
 
 ## Lisans
 
-MIT
+Copyright (C) 2026 matrixportalx
+
+Bu program özgür yazılımdır: Free Software Foundation tarafından yayımlanan
+GNU Genel Kamu Lisansı'nın (GPL) 3. sürümü ya da (tercihinize göre) daha sonraki
+bir sürümü koşulları altında yeniden dağıtabilir ve/veya değiştirebilirsiniz.
+Hiçbir garantisi yoktur. Ayrıntılar için [LICENSE](LICENSE) dosyasına bakın.
