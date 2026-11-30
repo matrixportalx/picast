@@ -63,6 +63,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     // YouTube adreslerini telefonda cozmek icin (GPLv3)
     implementation("com.github.teamnewpipe:NewPipeExtractor:v0.27.1")
+    // RSS akisi ve aciklama metni; NewPipe'in kullandigi surum (onda yalnizca runtime bagimlilik)
+    implementation("org.jsoup:jsoup:1.24.1")
     // Video kucuk resimleri ve kanal avatarlari
     implementation("io.coil-kt:coil-compose:2.7.0")
     // Bildirim / kilit ekrani kumandasi ve ses tuslari (MediaSession, uzaktan ses)
