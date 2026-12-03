@@ -14,8 +14,8 @@ android {
         applicationId = "dev.matrixportalx.picast"
         minSdk = 26
         targetSdk = 35
-        versionCode = 13
-        versionName = "2.0.0-test1"
+        versionCode = 14
+        versionName = "2.0.0-test2"
         // GeckoView yalnizca arm64 paketiyle (tumlesik paket 244 MB)
         ndk { abiFilters += "arm64-v8a" }
     }
@@ -51,7 +51,12 @@ android {
     kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
     buildFeatures { compose = true; buildConfig = true }
     lint { checkReleaseBuilds = false }
-    packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
+    packaging {
+        resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        // GeckoView'in native kitapliklari (~150 MB) APK'da sikistirilmis dursun: indirme 214 MB -> ~90 MB.
+        // Kurulumda acilip uygulama klasorune yazilir.
+        jniLibs.useLegacyPackaging = true
+    }
 }
 
 dependencies {
