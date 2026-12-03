@@ -58,3 +58,5 @@ jobs:
         with:
           files: app/build/outputs/apk/release/*.apk
           generate_release_notes: true
+          # v2.0.0-test1 gibi etiketler deneme surumudur
+          prerelease: ${{ contains(github.ref_name, '-') }}

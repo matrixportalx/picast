@@ -1,15 +1,10 @@
 package dev.matrixportalx.picast
 
-import android.annotation.SuppressLint
-import android.graphics.Bitmap
-import android.os.Build
-import android.os.Message
 import android.widget.Toast
-import android.webkit.WebChromeClient
-import android.webkit.WebSettings
-import android.webkit.WebView
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -36,6 +31,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import org.mozilla.geckoview.GeckoView
 
 private fun kindLabel(k: String) = when (k) {
     "hls-master" -> "HLS (tüm kaliteler)"
@@ -71,47 +67,16 @@ fun WebScreen(
     val ctx = LocalContext.current
     val found = remember { mutableStateListOf<FoundMedia>() }
     val subs = remember { mutableStateListOf<FoundSub>() }
-    var blocked by remember { mutableIntStateOf(0) }
-    var address by remember { mutableStateOf(initialUrl ?: Settings.lastPage) }
+    var address by remember { mutableStateOf(initialUrl ?: "") }
     var showAll by remember { mutableStateOf(false) }
     // Acilis sayfasi: favoriler ve kaldigin sayfa. Bir adres verilmediyse son sayfa kendiliginden yuklenmez.
     var home by remember { mutableStateOf(initialUrl == null) }
-    var pageUrl by remember { mutableStateOf("") }
     val lastPage = remember { Settings.lastPage }
 
-    @SuppressLint("SetJavaScriptEnabled")
-    val web = remember {
-        WebView(ctx).apply {
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            settings.mediaPlaybackRequiresUserGesture = false
-            settings.loadsImagesAutomatically = true
-            settings.cacheMode = WebSettings.LOAD_DEFAULT
-            settings.javaScriptCanOpenWindowsAutomatically = false   // reklam acilir pencereleri
-            // Mahremiyet: Google Safe Browsing kapali (adresler Google'a sorulmaz). Manifest'te de kapali.
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) settings.safeBrowsingEnabled = false
-            // Yeni pencere isteklerini (target=_blank, window.open) yakalayip atmak icin acik olmali;
-            // kapaliyken reklam ayni sekmede acilir ve film sayfasinin yerine gecer.
-            settings.setSupportMultipleWindows(true)
-            webChromeClient = object : WebChromeClient() {
-                override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message?): Boolean {
-                    AdBlocker.blockedCount.incrementAndGet()
-                    blocked = AdBlocker.blockedCount.get()
-                    return false                                     // acilir pencere engellendi
-                }
-
-                // Sayfanin zaten yukledigi simge; favoriyse yerelde saklanir (ayrica istek yapilmaz)
-                override fun onReceivedIcon(view: WebView, icon: Bitmap?) {
-                    val u = view.url ?: return
-                    if (icon != null) Favorites.saveIcon(u, icon)
-                }
-            }
-            setDownloadListener { _, _, _, _, _ ->
-                // Sahte "indir" dugmeleri: hicbir dosya indirilmez
-                Toast.makeText(ctx, "İndirme engellendi", Toast.LENGTH_SHORT).show()
-            }
-        }
+    val page = remember {
+        WebPage(ctx) { Toast.makeText(ctx, "İndirme engellendi", Toast.LENGTH_SHORT).show() }
     }
+    val pageUrl = page.url
     val sniffer = remember {
         VideoSniffer(
             onFound = { m ->
@@ -121,27 +86,26 @@ fun WebScreen(
                 }
             },
             onSub = { s -> if (subs.none { it.url == s.url } && subs.size < 30) subs.add(s) },
-            onBlocked = { blocked = AdBlocker.blockedCount.get() },
-        ).also { s ->
-            s.attach(web) { page ->
-                address = page
-                pageUrl = page
-                Settings.lastPage = page
-            }
-        }
+        )
     }
-    val ua = remember { runCatching { WebSettings.getDefaultUserAgent(ctx) }.getOrDefault("") }
+    val view = remember { GeckoView(ctx).apply { setSession(page.session) } }
+    sniffer.pageTitle = page.title
+    LaunchedEffect(pageUrl) { if (pageUrl.isNotBlank()) address = pageUrl }
 
-    LaunchedEffect(Unit) {
-        if (initialUrl != null && web.url == null) web.loadUrl(normalizeAddress(initialUrl))
-    }
     DisposableEffect(Unit) {
-        onDispose { web.stopLoading(); web.destroy() }
+        Gecko.onMessage = { sniffer.handle(it) }
+        if (initialUrl != null) page.load(normalizeAddress(initialUrl))
+        onDispose {
+            Gecko.onMessage = null
+            view.releaseSession()
+            page.close()
+        }
     }
     BackHandler {
         when {
+            page.fullScreen -> page.exitFullScreen()
             home -> onBack()
-            web.canGoBack() -> web.goBack()
+            page.canGoBack -> page.goBack()
             else -> home = true
         }
     }
@@ -150,7 +114,7 @@ fun WebScreen(
         if (address.isBlank()) return
         home = false
         found.clear(); subs.clear(); sniffer.reset()
-        web.loadUrl(normalizeAddress(address))
+        page.load(normalizeAddress(address))
     }
 
     fun open(url: String) {
@@ -161,7 +125,12 @@ fun WebScreen(
     val canFavorite = !home && Favorites.safeUrl(pageUrl) != null
     val isFav = canFavorite && vm.isFavorite(pageUrl)
 
+    page.choice?.let { c -> ChoiceDialog(c) { page.choice = null } }
+
     Column(Modifier.fillMaxSize()) {
+      // Sayfadaki oynatici tam ekrana gecti: yalnizca sayfa gorunur, geri tusu cikarir.
+      // Gorunum ayni kalir (oturum tek bir GeckoView'e baglanabilir), yalnizca ust kisim gizlenir.
+      if (!page.fullScreen) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onBack) { Text("←") }
             OutlinedTextField(
@@ -180,8 +149,7 @@ fun WebScreen(
                 IconButton(onClick = {
                     if (isFav) vm.removeFavorite(pageUrl)
                     else {
-                        vm.addFavorite(pageUrl, web.title ?: "")
-                        web.favicon?.let { Favorites.saveIcon(pageUrl, it) }
+                        vm.addFavorite(pageUrl, page.title)
                     }
                 }, enabled = canFavorite) {
                     if (isFav) Icon(Icons.Rounded.Star, "Favorilerden çıkar", tint = MaterialTheme.colorScheme.primary)
@@ -190,9 +158,9 @@ fun WebScreen(
                 IconButton(onClick = { home = true }) { Icon(Icons.Rounded.Home, "Favoriler") }
             }
         }
-        if (Settings.adBlock && blocked > 0) {
+        if (page.blocked > 0) {
             Text(
-                "🛡 $blocked reklam/yönlendirme engellendi",
+                "🛡 ${page.blocked} açılır pencere/yönlendirme engellendi",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.outline,
                 modifier = Modifier.padding(horizontal = 8.dp),
@@ -230,10 +198,8 @@ fun WebScreen(
                             }
                             Spacer(Modifier.width(6.dp))
                             Button(onClick = {
-                                web.evaluateJavascript(
-                                    "document.querySelectorAll('video').forEach(function(v){v.pause()})", null,
-                                )
-                                onSend(m.url, m.title, VideoSniffer.headersFor(m, ua), m.kind, subs.toList())
+                                page.pauseMedia()
+                                onSend(m.url, m.title, VideoSniffer.headersFor(m, page.userAgent), m.kind, subs.toList())
                             }) { Text("TV'ye") }
                         }
                     }
@@ -256,8 +222,9 @@ fun WebScreen(
                 }
             }
         }
+      }
         Box(Modifier.fillMaxSize()) {
-            AndroidView(factory = { web }, modifier = Modifier.fillMaxSize())
+            AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
             if (home) WebHome(vm, lastPage.takeIf { pageUrl.isBlank() && Favorites.safeUrl(it) != null }, ::open)
         }
     }
@@ -309,4 +276,35 @@ private fun WebHome(vm: MainViewModel, lastPage: String?, open: (String) -> Unit
             }
         }
     }
+}
+
+
+/** Sayfanin acilir listesi (<select>): bolum/sezon secimi gibi. */
+@Composable
+private fun ChoiceDialog(c: ChoiceRequest, onClose: () -> Unit) {
+    val picked = remember { mutableStateListOf(*c.choices.filter { it.selected }.toTypedArray()) }
+    fun finish(action: () -> Unit) { action(); onClose() }
+    AlertDialog(
+        onDismissRequest = { finish(c::cancel) },
+        title = c.prompt.title?.takeIf { it.isNotBlank() }?.let { { Text(it) } },
+        text = {
+            LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                items(c.choices) { ch ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable(enabled = !ch.disabled) {
+                            if (c.multiple) { if (ch in picked) picked.remove(ch) else picked.add(ch) }
+                            else finish { c.pick(ch) }
+                        }.padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (c.multiple) Checkbox(ch in picked, null) else RadioButton(ch.selected, null)
+                        Text(ch.label.orEmpty(), Modifier.padding(start = 8.dp))
+                    }
+                }
+            }
+        },
+        confirmButton = { if (c.multiple) TextButton(onClick = { finish { c.pickMany(picked.toList()) } }) { Text("Tamam") } },
+        dismissButton = { TextButton(onClick = { finish(c::cancel) }) { Text("Vazgeç") } },
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+    )
 }

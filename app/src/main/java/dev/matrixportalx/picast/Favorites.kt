@@ -15,7 +15,7 @@ data class Fav(val url: String, val title: String)
 
 /**
  * Favori sayfalar. Telefonun ozel deposunda kalir (allowBackup=false), hicbir yere gonderilmez.
- * Site simgesi disaridan cekilmez: sayfa acikken WebView'in zaten yukledigi simge kucultulup saklanir.
+ * Site simgesi disaridan cekilmez; simge yoksa bas harfli yuvarlak gosterilir.
  */
 object Favorites {
     private lateinit var prefs: SharedPreferences

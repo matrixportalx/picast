@@ -181,16 +181,20 @@ private fun AdBlockSettings(vm: MainViewModel) {
 
     Text("Reklam ve zararlı site koruması", style = MaterialTheme.typography.titleMedium)
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Reklam / zararlı alan adlarını engelle", Modifier.weight(1f))
-        Switch(checked = adBlock, onCheckedChange = { adBlock = it; Settings.adBlock = it })
+        Text("Reklamları engelle (uBlock Origin + alan adı listesi)", Modifier.weight(1f))
+        Switch(checked = adBlock, onCheckedChange = {
+            adBlock = it
+            Settings.adBlock = it
+            Gecko.reklamEngeli(vm.appContext, it)
+        })
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Başka siteye kendiliğinden yönlendirmeyi engelle", Modifier.weight(1f))
         Switch(checked = redirects, onCheckedChange = { redirects = it; Settings.blockRedirects = it })
     }
     Text(
-        info + "\nAçılır pencereler ve dosya indirmeleri her zaman engellenir. " +
-            "Google Safe Browsing zararlı sayfaları açmaz.",
+        info + "\n" + uboInfo() + "\nAçılır pencereler ve dosya indirmeleri her zaman engellenir. " +
+            "Web sekmesi Firefox motoru (GeckoView) kullanır; Google Safe Browsing ve telemetri kapalıdır.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.outline,
     )
@@ -213,6 +217,12 @@ private fun AdBlockSettings(vm: MainViewModel) {
         },
         modifier = Modifier.fillMaxWidth(),
     ) { Text(if (busy) "İndiriliyor…" else "Engelleme listesini güncelle (StevenBlack)") }
+}
+
+private fun uboInfo(): String = when {
+    !Settings.adBlock -> "uBlock Origin: kapalı"
+    Gecko.uboKurulu() -> "uBlock Origin ${Gecko.uboSurumu().orEmpty()} (Mozilla eklenti deposundan, günde bir güncellenir)"
+    else -> "uBlock Origin: ilk açılışta Mozilla eklenti deposundan kurulur"
 }
 
 private fun listInfo(): String {

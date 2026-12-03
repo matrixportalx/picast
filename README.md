@@ -4,16 +4,17 @@ Raspberry Pi 3B+ üzerindeki [pi-panel](https://github.com/matrixportalx/pi-pane
 
 ## Ne yapar
 
-- **Web'de video bulma:** Uygulama içindeki WebView'da siteyi açarsın. Sayfanın yüklediği
-  `.m3u8` / `.mp4` adresleri yakalanır ve listede görünür. "Gönder" ile TV'de oynatılır.
-- **Oturum bilgisi aktarımı:** Referer, User-Agent ve çerezler Pi'ye iletilir. Cloudflare ya da
-  başka bir bot koruması olan sitelerde video dosyası doğrudan sunucudan çekilir.
+- **Web'de video bulma:** Web sekmesi Firefox motoruyla (Mozilla GeckoView) çalışır. Sayfanın yüklediği
+  `.m3u8` / `.mpd` / `.mp4` adresleri — uzantısız HLS listeleri dahil — uygulamaya gömülü bir eklenti
+  (`app/src/main/assets/picast-eklenti`) ile yakalanır ve listede görünür. "TV'ye" ile TV'de oynatılır.
+- **Oturum bilgisi aktarımı:** Video isteğinin gerçekte gönderdiği Referer, Origin, User-Agent ve çerezler
+  Pi'ye iletilir. Cloudflare ya da başka bir bot koruması olan sitelerde video dosyası doğrudan sunucudan çekilir.
 - **Altyazı yakalama:** Sayfanın yüklediği `.vtt` / `.srt` / `.ass` dosyaları, `<track>` etiketleri ve
   oynatıcı ayarlarındaki altyazı adresleri yakalanır, videoyla birlikte Pi'ye gönderilir.
   Türkçe olan TV'de otomatik seçilir (pi-panel'in `subs` desteği gerekir).
-- **Reklam ve zararlı site koruması:** reklam/pop-under alan adları engellenir (gömülü liste,
-  ⚙'den StevenBlack listesiyle güncellenebilir). Açılır pencereler, dosya indirmeleri ve sayfanın
-  kendiliğinden başka siteye yönlenmesi engellenir.
+- **Reklam ve zararlı site koruması:** uBlock Origin (ilk açılışta Mozilla eklenti deposundan kurulur) ve
+  reklam/pop-under alan adı listesi (gömülü, ⚙'den StevenBlack listesiyle güncellenebilir). Açılır pencereler,
+  dosya indirmeleri ve sayfanın kendiliğinden başka siteye yönlenmesi engellenir.
 - **Favori sayfalar:** Web sekmesinde ☆ ile sayfa kaydedilir; favoriler Web sekmesinin açılışında ve
   Kitaplık'ta listelenir. Yalnızca `http`/`https` adresleri kabul edilir, adres ve başlık dışında bir şey
   (çerez, oturum) saklanmaz. Site simgesi dışarıdan çekilmez, sayfanın zaten yüklediği simge kullanılır.
@@ -54,12 +55,15 @@ Raspberry Pi 3B+ üzerindeki [pi-panel](https://github.com/matrixportalx/pi-pane
 
 ## Mahremiyet
 
-- Google Safe Browsing ve WebView kullanım istatistikleri kapalıdır (kodda ve manifest'te);
-  ziyaret edilen adresler Google'a sorulmaz.
+- Web sekmesi Google'ın Android System WebView'ı yerine Mozilla GeckoView kullanır. Telemetri ve çökme
+  raporu kurulmaz, Safe Browsing kapalıdır (adresler Google'a sorulmaz), Firefox'un Standart izleyici
+  koruması ve siteler arası çerez yalıtımı açıktır. GeckoView'ın Google Play Hizmetleri'ne bağlı parçası
+  (`play-services-fido`, giriş anahtarları için) derlemeden çıkarılmıştır.
+- Web sekmesinin bağlandığı yerler: açtığın siteler, Mozilla (uBlock Origin kurulumu/güncellemesi,
+  Firefox'un izleyici listeleri) ve uBlock Origin'in filtre listesi sunucuları.
 - Telemetri, çökme raporlayıcı, reklam ya da Google Play Hizmetleri yoktur; fontlar uygulamanın içindedir.
 - Geçmiş, abonelikler ve favoriler yalnızca telefonda tutulur, yedeklemeye de girmez (`allowBackup=false`).
-- YouTube özellikleri doğası gereği YouTube sunucularıyla konuşur. Web sekmesi Android System WebView
-  kullanır; WebView'in kendi güncellemesi uygulamanın denetiminde değildir.
+- YouTube özellikleri doğası gereği YouTube sunucularıyla konuşur.
 
 ## Lisans
 

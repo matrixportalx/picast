@@ -2,12 +2,10 @@ package dev.matrixportalx.picast
 
 import android.content.Context
 import android.net.Uri
-import android.webkit.WebResourceResponse
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import java.io.ByteArrayInputStream
 import java.io.File
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -91,13 +89,6 @@ object AdBlocker {
             if (dot < 0 || h.indexOf('.', dot + 1) < 0) return false   // "com" gibi tek parcaya inme
             h = h.substring(dot + 1)
         }
-    }
-
-    /** Engellenen istege bos yanit (sayfa hata vermeden devam eder). */
-    fun emptyResponse(): WebResourceResponse {
-        blockedCount.incrementAndGet()
-        return WebResourceResponse("text/plain", "utf-8", 204, "Blocked", emptyMap(),
-            ByteArrayInputStream(ByteArray(0)))
     }
 
     /** ornek.co.uk / www.ornek.com -> karsilastirma icin kaba "site" anahtari. */

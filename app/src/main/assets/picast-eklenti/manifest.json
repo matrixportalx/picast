@@ -1,0 +1,25 @@
+{
+  "manifest_version": 2,
+  "name": "PiCast video bulucu",
+  "version": "1.0",
+  "description": "Sayfanin yukledigi video ve altyazi adreslerini, istegin kendi basliklariyla (Referer, cerez, User-Agent) PiCast'e bildirir. Hicbir yere baglanmaz.",
+  "browser_specific_settings": {
+    "gecko": { "id": "bulucu@picast.matrixportalx.dev" }
+  },
+  "permissions": [
+    "nativeMessaging",
+    "geckoViewAddons",
+    "webRequest",
+    "webRequestBlocking",
+    "<all_urls>"
+  ],
+  "background": { "scripts": ["arkaplan.js"] },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["icerik.js"],
+      "run_at": "document_start",
+      "all_frames": true
+    }
+  ]
+}

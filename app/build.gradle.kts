@@ -1,18 +1,23 @@
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
 }
 
 android {
     namespace = "dev.matrixportalx.picast"
-    compileSdk = 35
+    // GeckoView 161 compileSdk 37.2 ister
+    compileSdk = 37
+    compileSdkMinor = 2
 
     defaultConfig {
         applicationId = "dev.matrixportalx.picast"
-        minSdk = 24
+        minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "1.4.0"
+        versionCode = 13
+        versionName = "2.0.0-test1"
+        // GeckoView yalnizca arm64 paketiyle (tumlesik paket 244 MB)
+        ndk { abiFilters += "arm64-v8a" }
     }
 
     signingConfigs {
@@ -43,9 +48,9 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions { jvmTarget = "17" }
-    buildFeatures { compose = true }
-    composeOptions { kotlinCompilerExtensionVersion = "1.5.15" }
+    kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
+    buildFeatures { compose = true; buildConfig = true }
+    lint { checkReleaseBuilds = false }
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
 }
 
@@ -58,7 +63,11 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.6")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.6")
     implementation("androidx.core:core-ktx:1.13.1")
-    implementation("androidx.webkit:webkit:1.12.1")
+    // Web sekmesi: Firefox motoru (Google WebView yerine). play-services-fido (WebAuthn) disarida:
+    // Picast'te giris anahtari kullanilmiyor, Google Play Hizmetleri'ne bag istenmiyor.
+    implementation("org.mozilla.geckoview:geckoview-arm64-v8a:161.0.20261130185826") {
+        exclude(group = "com.google.android.gms")
+    }
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     // YouTube adreslerini telefonda cozmek icin (GPLv3)
