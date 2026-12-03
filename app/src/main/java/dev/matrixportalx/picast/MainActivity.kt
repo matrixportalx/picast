@@ -50,6 +50,7 @@ class MainActivity : ComponentActivity() {
         Settings.init(this)
         Subscriptions.init(this)
         Library.init(this)
+        Favorites.init(this)
         setContent { PiCastTheme { App() } }
         handleIntent(intent)
     }
@@ -204,6 +205,7 @@ fun App() {
                     Tab.Library -> LibraryScreen(nav, onImport = import)
                     Tab.Web -> Box(Modifier.padding(horizontal = 8.dp)) {
                         WebScreen(
+                            vm = vm,
                             initialUrl = webStart,
                             onSend = { url, title, headers, kind, subs ->
                                 vm.playUrl(url, title, headers, kind, subs)

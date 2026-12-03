@@ -333,6 +333,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         toast("Geçmiş temizlendi")
     }
 
+    // ------------------------------------------------------------ favori sayfalar
+    var favorites by mutableStateOf<List<Fav>>(emptyList()); private set
+
+    fun isFavorite(url: String) = favorites.any { Favorites.same(it.url, url) }
+
+    fun addFavorite(url: String, title: String) {
+        if (Favorites.add(url, title)) {
+            favorites = Favorites.all()
+            toast("Favorilere eklendi")
+        } else toast("✗ Bu adres favoriye eklenemez (yalnızca http/https)")
+    }
+
+    fun removeFavorite(url: String) {
+        Favorites.remove(url)
+        favorites = Favorites.all()
+    }
+
+    fun renameFavorite(url: String, title: String) {
+        Favorites.rename(url, title)
+        favorites = Favorites.all()
+    }
+
     // ------------------------------------------------------------ abonelikler ve akis
     var subs by mutableStateOf<List<Sub>>(emptyList()); private set
     var feedItems by mutableStateOf<List<YouTube.Video>>(emptyList()); private set
@@ -497,6 +519,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     init {
         Subscriptions.init(app)
         Library.init(app)
+        Favorites.init(app)
+        favorites = Favorites.all()
         hideShorts = Library.hideShorts
         compactList = Library.compactList
         historyEnabled = Library.historyEnabled

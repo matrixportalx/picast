@@ -5,7 +5,6 @@ import android.os.Handler
 import android.os.Looper
 import android.net.Uri
 import android.webkit.CookieManager
-import android.webkit.SafeBrowsingResponse
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -104,15 +103,6 @@ class VideoSniffer(
                     if (from.isNotEmpty() && to != from) return block()
                 }
                 return false
-            }
-
-            @androidx.annotation.RequiresApi(27)
-            override fun onSafeBrowsingHit(
-                view: WebView, request: WebResourceRequest, threatType: Int, callback: SafeBrowsingResponse,
-            ) {
-                // Zararli sayfa: uyari ekrani yerine dogrudan geri don
-                main.post(onBlocked)
-                callback.backToSafety(true)
             }
         }
     }
