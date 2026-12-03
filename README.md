@@ -13,7 +13,10 @@ Raspberry Pi 3B+ üzerindeki [pi-panel](https://github.com/matrixportalx/pi-pane
   Türkçe olan TV'de otomatik seçilir (pi-panel'in `subs` desteği gerekir).
 - **Reklam ve zararlı site koruması:** reklam/pop-under alan adları engellenir (gömülü liste,
   ⚙'den StevenBlack listesiyle güncellenebilir). Açılır pencereler, dosya indirmeleri ve sayfanın
-  kendiliğinden başka siteye yönlenmesi engellenir; Google Safe Browsing açıktır.
+  kendiliğinden başka siteye yönlenmesi engellenir.
+- **Favori sayfalar:** Web sekmesinde ☆ ile sayfa kaydedilir; favoriler Web sekmesinin açılışında ve
+  Kitaplık'ta listelenir. Yalnızca `http`/`https` adresleri kabul edilir, adres ve başlık dışında bir şey
+  (çerez, oturum) saklanmaz. Site simgesi dışarıdan çekilmez, sayfanın zaten yüklediği simge kullanılır.
 - **YouTube araması ve oynatma** panelin arama motorunu kullanır.
 - **Uzaktan kumanda:** oynat/duraklat, ileri-geri, ses.
 - **Paylaşma:** Başka bir uygulamadan link paylaş, PiCast'e gönder.
@@ -48,6 +51,15 @@ Raspberry Pi 3B+ üzerindeki [pi-panel](https://github.com/matrixportalx/pi-pane
 - Anahtar (token) telefonun özel deposunda, Pi'de yalnızca SHA-256 özeti olarak tutulur.
 - Panel yalnızca `http(s)` adreslerini açabilir; dosya sistemine erişemez.
 - İstekler `Referer` / `Cookie` gibi başlıklar açısından doğrulanır (satır sonu reddi).
+
+## Mahremiyet
+
+- Google Safe Browsing ve WebView kullanım istatistikleri kapalıdır (kodda ve manifest'te);
+  ziyaret edilen adresler Google'a sorulmaz.
+- Telemetri, çökme raporlayıcı, reklam ya da Google Play Hizmetleri yoktur; fontlar uygulamanın içindedir.
+- Geçmiş, abonelikler ve favoriler yalnızca telefonda tutulur, yedeklemeye de girmez (`allowBackup=false`).
+- YouTube özellikleri doğası gereği YouTube sunucularıyla konuşur. Web sekmesi Android System WebView
+  kullanır; WebView'in kendi güncellemesi uygulamanın denetiminde değildir.
 
 ## Lisans
 

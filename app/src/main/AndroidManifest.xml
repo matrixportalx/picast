@@ -18,6 +18,10 @@
         android:theme="@style/Theme.PiCast"
         android:usesCleartextTraffic="true">
 
+        <!-- Mahremiyet: WebView adresleri Google Safe Browsing'e sormaz, kullanim istatistigi gondermez -->
+        <meta-data android:name="android.webkit.WebView.EnableSafeBrowsing" android:value="false" />
+        <meta-data android:name="android.webkit.WebView.MetricsOptOut" android:value="true" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"

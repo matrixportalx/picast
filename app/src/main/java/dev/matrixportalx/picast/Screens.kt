@@ -289,6 +289,23 @@ fun LibraryScreen(nav: Nav, onImport: () -> Unit) {
             }
         }
 
+        item { SectionHeader("Favori sayfalar · ${vm.favorites.size}", null) {} }
+        if (vm.favorites.isEmpty()) {
+            item {
+                Text(
+                    "Web sekmesinde bir sayfayı açıp ☆ ile ekle.",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                )
+            }
+        }
+        items(vm.favorites, key = { "f" + it.url }) { f ->
+            FavoriteRow(
+                f, onOpen = { nav.openPage(f.url) },
+                onRename = { vm.renameFavorite(f.url, it) }, onRemove = { vm.removeFavorite(f.url) },
+            )
+        }
+
         item { SectionHeader("Abonelikler · ${vm.subs.size}", "İçe aktar", onImport) }
         if (vm.subs.isEmpty()) {
             item {

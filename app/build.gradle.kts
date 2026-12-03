@@ -11,8 +11,8 @@ android {
         applicationId = "dev.matrixportalx.picast"
         minSdk = 24
         targetSdk = 35
-        versionCode = 11
-        versionName = "1.3.1"
+        versionCode = 12
+        versionName = "1.4.0"
     }
 
     signingConfigs {
@@ -69,5 +69,6 @@ dependencies {
     implementation("io.coil-kt:coil-compose:2.7.0")
     // Bildirim / kilit ekrani kumandasi ve ses tuslari (MediaSession, uzaktan ses)
     implementation("androidx.media:media:1.7.0")
+    testImplementation("junit:junit:4.13.2")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
 }
